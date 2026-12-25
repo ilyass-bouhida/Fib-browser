@@ -1,0 +1,103 @@
+[package]
+name = "nea"
+version = "0.1.48"
+edition = "2024"
+description = "A browser for Windows: one row of tabs, one field and the page."
+license = "MIT"
+repository = "https://github.com/Agustin-Delgado/nea"
+# `tests/` is the private test suite (a git submodule), not integration tests.
+# Its modules attach to `src` through `#[path]` hooks. Refer to build.rs.
+autotests = false
+
+[dependencies]
+ed25519-compact = { version = "2.6.1", default-features = false }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+webview2-com = "0.39.1"
+windows-core = "0.62.2"
+windows-numerics = { version = "0.3.1", default-features = false }
+# The completion of a WinRT call (Windows Hello) without waiting for it.
+windows-future = "0.3.2"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "Foundation_Collections",
+    "Security_Credentials",
+    "Security_Credentials_UI",
+    "UI_Notifications",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Graphics_Dwm",
+    "Win32_Media_MediaFoundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_RestartManager",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_System_WinRT",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+# Lines in the PDB (not in nea.exe): a crash.log offset resolves to a file
+# and a line with the PDB of the release (tools/symbolize.ps1).
+debug = "line-tables-only"
+
+[dev-dependencies]
+# Only the key generator needs randomness.
+ed25519-compact = { version = "2.6.1", features = ["random"] }
+
+# The capture tools (examples/encode_mp4.rs) also encode video and GIFs.
+[dev-dependencies.windows]
+version = "0.62"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+]
+
+[build-dependencies]
+embed-resource = "3.0.12"

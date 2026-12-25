@@ -1,0 +1,6 @@
+// Resources compiled into nea.exe by build.rs (embed-resource).
+// The manifest is not here: the linker embeds nea.manifest itself.
+
+// Resource 1: the application icon. LoadIconW/LoadImageW ask for it by id,
+// and Explorer, the taskbar and the shortcuts take the first icon group.
+1 ICON "assets/logo/fib.ico"

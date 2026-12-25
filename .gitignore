@@ -1,0 +1,9 @@
+/target
+# Update signing keys: only the public half is committed.
+/keys/*.key
+/dist
+
+# Private working notes and captures of the owner: not for the repository.
+/docs/capturas-spaces/
+/docs/capturas-grupos/
+/docs/hardening-log.md

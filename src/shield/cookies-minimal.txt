@@ -1,0 +1,13 @@
+! Cookie banners hidden before the cookie list is downloaded (and if it
+! never is): selectors of the most common consent managers. Eight of these
+! nine rules also appear in the EasyList Cookie List (The EasyList authors,
+! https://easylist.to/, Creative Commons Attribution 3.0). See NOTICE.
+###onetrust-banner-sdk
+###onetrust-consent-sdk
+###didomi-notice
+##.didomi-notice-banner
+###cookie-law-info-bar
+##.cookie-law-info-bar
+###termly-code-snippet-support-banner
+##.termly-consent
+###cookieklaro
