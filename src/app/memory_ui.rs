@@ -242,7 +242,7 @@ impl App {
     /// YouTube videos) stay well below 200 MB working set without hard caps.
     pub(super) fn schedule_settle_trim(&self) {
         const TIMER_SETTLE_TRIM: usize = 0x5452;
-        const SETTLE_TRIM_MS: u32 = 4_000;
+        const SETTLE_TRIM_MS: u32 = 1_500;
         unsafe extern "system" fn on_settle_trim(
             _hwnd: windows::Win32::Foundation::HWND,
             _: u32,

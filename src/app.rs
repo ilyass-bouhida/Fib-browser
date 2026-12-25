@@ -337,11 +337,11 @@ fn system_idle() -> Option<Duration> {
         .then(|| Duration::from_millis(u64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime))))
 }
 
-/// The app is busy — a menu's modal loop runs inside it, and dispatches
-/// our messages meanwhile —: the message comes back shortly. Posting it
+/// The app is busy â€” a menu's modal loop runs inside it, and dispatches
+/// our messages meanwhile â€”: the message comes back shortly. Posting it
 /// again at once spun the loop at full CPU for as long as the menu was open.
 /// Whether `dirty` holds all of `r`.
-/// Whether `dirty` holds all of `r` that is inside a `width` × `height` client area.
+/// Whether `dirty` holds all of `r` that is inside a `width` Ã— `height` client area.
 fn covers(dirty: RECT, r: crate::gfx::RectF, width: i32, height: i32) -> bool {
     let (left, top) = (r.left.max(0.0), r.top.max(0.0));
     let (right, bottom) = (r.right.min(width as f32), r.bottom.min(height as f32));
@@ -1937,7 +1937,7 @@ impl App {
         }
         let palette = design::palette(self.settings.theme);
         // Windows sends WM_SETTINGCHANGE for many settings (the language, the
-        // environment, a policy…): the windows are coloured again only when
+        // environment, a policyâ€¦): the windows are coloured again only when
         // the colours change, so they do not flash and redraw for nothing.
         if crate::settings_window::palette_key(&palette) == crate::settings_window::palette_key(&self.palette) {
             return;
@@ -2094,7 +2094,7 @@ impl App {
             }
             self.fullscreen_tab_leaves(leaving);
         }
-        // A tab of a folded group (Ctrl+K, Ctrl+1…8) unfolds it.
+        // A tab of a folded group (Ctrl+K, Ctrl+1â€¦8) unfolds it.
         let unfolds = self.tabs.is_hidden(id);
         if self.tabs.select(id) {
             // The zoom chip shows the level of the new live page.
@@ -2661,10 +2661,15 @@ impl App {
                 if let Some(zoom) = site_zoom {
                     self.zoom_changed(id, zoom);
                 }
-                if let Some(url) = self.tabs.get(id).map(|t| t.url.clone())
-                    && crate::youtube::video_id(&url).is_some()
-                {
-                    self.maybe_start_native_video(id, &url);
+                if let Some(url) = self.tabs.get(id).map(|t| t.url.clone()) {
+                    if crate::youtube::video_id(&url).is_some() {
+                        self.maybe_start_native_video(id, &url);
+                    }
+                    if crate::youtube::is_youtube_host(&url)
+                        && let Some(Live::Ready(web)) = self.tabs.get(id).map(|t| &t.live)
+                    {
+                        crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
+                    }
                 }
                 if self.tabs.active == Some(id) {
                     self.schedule_settle_trim();
@@ -2676,6 +2681,18 @@ impl App {
                 if let Some(tab) = self.tabs.get_mut(id) {
                     tab.loading = true;
                     tab.loading_since = Instant::now();
+                }
+                if let Some(tab) = self.tabs.get(id)
+                    && crate::youtube::is_youtube_host(&tab.url)
+                    && let Live::Ready(web) = &tab.live
+                {
+                    crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
+                }
+                if let Some(tab) = self.tabs.get(id)
+                    && crate::youtube::is_youtube_host(&tab.url)
+                    && let Live::Ready(web) = &tab.live
+                {
+                    crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
                 }
                 if self.tabs.active == Some(id) {
                     self.refresh_nav();
@@ -2703,6 +2720,18 @@ impl App {
                         self.history.record_visit(&tab.url, &tab.title, unix_now());
                     }
                 }
+                if let Some(tab) = self.tabs.get(id)
+                    && crate::youtube::is_youtube_host(&tab.url)
+                    && let Live::Ready(web) = &tab.live
+                {
+                    crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
+                }
+                if let Some(tab) = self.tabs.get(id)
+                    && crate::youtube::is_youtube_host(&tab.url)
+                    && let Live::Ready(web) = &tab.live
+                {
+                    crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
+                }
                 if self.tabs.active == Some(id) {
                     self.refresh_nav();
                     self.schedule_settle_trim();
@@ -2723,6 +2752,18 @@ impl App {
             Event::ProcessFailed(id, _, kind) => self.process_failed(id, kind),
             Event::PageClicked(id) => self.page_focused(id),
             Event::HistoryChanged(id) => {
+                if let Some(tab) = self.tabs.get(id)
+                    && crate::youtube::is_youtube_host(&tab.url)
+                    && let Live::Ready(web) = &tab.live
+                {
+                    crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
+                }
+                if let Some(tab) = self.tabs.get(id)
+                    && crate::youtube::is_youtube_host(&tab.url)
+                    && let Live::Ready(web) = &tab.live
+                {
+                    crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
+                }
                 if self.tabs.active == Some(id) {
                     self.refresh_nav();
                     self.schedule_settle_trim();
@@ -3884,7 +3925,7 @@ impl App {
                 .map(|t| {
                     let host = omnibox::display_host(&t.url);
                     let label = match self.tabs.space_by_id(t.space).filter(|s| s.id != self.tabs.space) {
-                        Some(space) => format!("{}    {host} · {}", t.label(), space.name),
+                        Some(space) => format!("{}    {host} Â· {}", t.label(), space.name),
                         None => format!("{}    {host}", t.label()),
                     };
                     (label, Row::Switch(t.id))
@@ -3933,7 +3974,7 @@ impl App {
         });
         let label = match status {
             Some((_, 0)) | None => "No matches".to_string(),
-            Some((index, count)) => format!("{} of {count}    Enter: next · Shift+Enter: previous", index.max(1)),
+            Some((index, count)) => format!("{} of {count}    Enter: next Â· Shift+Enter: previous", index.max(1)),
         };
         self.set_rows(vec![(label, Row::Info)]);
     }

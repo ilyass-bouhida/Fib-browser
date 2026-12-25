@@ -9,6 +9,7 @@ use webview2_com::{
 use windows::core::HSTRING;
 
 pub const TOAST: &str = include_str!("../assets/toast.js");
+pub const YOUTUBE_LITE: &str = include_str!("../assets/youtube-lite.js");
 
 /// Fills `/*NAME*/` placeholders in order, so a large filler goes last and
 /// is never searched. Debug builds (tests included, which build every
@@ -39,7 +40,7 @@ pub fn execute(webview: &ICoreWebView2, script: &str) {
 /// Runs a script without handing the page a user gesture. `ExecuteScript`
 /// does hand one (measured: a `window.open` the page makes right after it
 /// reaches the app as initiated by the user), so anything the app runs on
-/// its own — not because the person just asked for it — goes through here,
+/// its own â€” not because the person just asked for it â€” goes through here,
 /// or the popup blocker would let the page's next window through.
 pub fn execute_without_gesture(webview: &ICoreWebView2, script: &str) {
     let params = serde_json::json!({ "expression": script, "userGesture": false });
