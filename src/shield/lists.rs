@@ -29,9 +29,12 @@ use super::cosmetic::Cosmetic;
 use super::{CookieList, filters::Filters};
 
 /// (cache file, host, path). The only traffic of our own besides the pages.
-const LISTS: [(&str, &str, &str); 2] = [
+const LISTS: [(&str, &str, &str); 5] = [
     ("easylist.txt", "easylist.to", "/easylist/easylist.txt"),
     ("easyprivacy.txt", "easylist.to", "/easylist/easyprivacy.txt"),
+    ("peterlowe.txt", "pgl.yoyo.org", "/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"),
+    ("ublock-filters.txt", "raw.githubusercontent.com", "/uBlockOrigin/uAssets/master/filters/filters.txt"),
+    ("ublock-privacy.txt", "raw.githubusercontent.com", "/uBlockOrigin/uAssets/master/filters/privacy.txt"),
 ];
 /// Its network rules go in too, but apart (`CookieList`): they are written
 /// site by site, for consent managers whose banner CSS alone can't hide.

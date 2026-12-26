@@ -54,6 +54,7 @@ mod power_ui;
 mod preload_ui;
 mod private_tabs;
 mod profiles_ui;
+mod shield_ui;
 mod sound_ui;
 mod spaces_ui;
 mod split_hint;
@@ -1311,6 +1312,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             with_app(|app| app.on_music_event(wparam.0 as u32));
             LRESULT(0)
         }
+        crate::shield_popup::WM_APP_SHIELD_CMD => {
+            with_app(|app| app.on_shield_cmd(wparam.0));
+            LRESULT(0)
+        }
         WM_APP_REPAINT => {
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -1780,6 +1785,8 @@ impl App {
             window_muted: self.sound.muted,
             window_volume: self.sound.volume,
             music_playing: self.music.playing,
+            shield_up: self.active_shield_state().0,
+            shield_blocked: self.active_shield_state().1,
         };
         let bar = crate::bookmark_bar::BarPaint {
             layout: &self.layout,
@@ -3538,6 +3545,11 @@ impl App {
                 self.close_omnibar();
                 self.open_music_popup();
             }
+            Some(Hit::Shield) => {
+                self.motion.press(tabbar::HoverKey::Shield);
+                self.close_omnibar();
+                self.open_shield_popup();
+            }
             Some(Hit::Zoom) => {
                 self.close_omnibar();
                 self.reset_zoom();
@@ -4263,6 +4275,7 @@ impl App {
         self.save(true);
         self.video_shutdown();
         self.music_shutdown();
+        crate::shield_popup::close_if_open();
         self.release_spare();
         storage::flush_writes(Duration::from_secs(10));
         for tab in self.tabs.all_mut() {

@@ -610,6 +610,8 @@ impl App {
             window_muted: self.sound.muted,
             window_volume: self.sound.volume,
             music_playing: self.music.playing,
+            shield_up: self.active_shield_state().0,
+            shield_blocked: self.active_shield_state().1,
             layout: &layout,
             tabs: &infos,
             active,

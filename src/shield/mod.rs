@@ -45,6 +45,7 @@ use filters::{Filters, Kind};
 
 const COOKIE_HIDE: &str = include_str!("../../assets/cookie-hide.js");
 const COOKIE_BOOT: &str = include_str!("../../assets/cookie-boot.js");
+const SHIELD_PRO: &str = include_str!("../../assets/shield-pro.js");
 
 static INCOMING: Mutex<Option<Filters>> = Mutex::new(None);
 static HAS_INCOMING: AtomicBool = AtomicBool::new(false);
@@ -58,12 +59,83 @@ static COSMETIC_WANTED: AtomicBool = AtomicBool::new(true);
 /// lets a measurement tell "blocking on" from "blocking off" by its effect.
 static SEEN: AtomicU64 = AtomicU64::new(0);
 static BLOCKED: AtomicU64 = AtomicU64::new(0);
+/// Aggressive mode (YouTube ad-skipper, universal cosmetic ad collapse, anti-fingerprinting).
+static AGGRESSIVE: AtomicBool = AtomicBool::new(true);
+
+#[derive(Default)]
+struct SiteLog {
+    count: u64,
+    hosts: Vec<String>,
+}
 
 thread_local! {
     static ENGINE: RefCell<Option<Filters>> = const { RefCell::new(None) };
     /// Hosts (as `display_host` writes them) where blocking is off.
     static DISABLED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static COSMETIC: RefCell<Option<CookieList>> = const { RefCell::new(None) };
+    /// Per-site blocked request counts and recently blocked ad/tracker hostnames.
+    static SITE_STATS: RefCell<std::collections::HashMap<String, SiteLog>> = RefCell::new(std::collections::HashMap::new());
+}
+
+pub fn is_aggressive() -> bool {
+    AGGRESSIVE.load(Ordering::Relaxed)
+}
+
+pub fn set_aggressive(on: bool) {
+    AGGRESSIVE.store(on, Ordering::Relaxed);
+}
+
+pub fn is_cosmetic_on() -> bool {
+    COSMETIC_WANTED.load(Ordering::Relaxed)
+}
+
+pub fn total_blocked() -> u64 {
+    BLOCKED.load(Ordering::Relaxed)
+}
+
+pub fn site_blocked_count(url: &str) -> u64 {
+    let key = site_key(url);
+    if key.is_empty() {
+        return 0;
+    }
+    SITE_STATS.with(|m| m.borrow().get(key).map_or(0, |s| s.count))
+}
+
+pub fn site_blocked_hosts(url: &str) -> Vec<String> {
+    let key = site_key(url);
+    if key.is_empty() {
+        return Vec::new();
+    }
+    SITE_STATS.with(|m| m.borrow().get(key).map(|s| s.hosts.clone()).unwrap_or_default())
+}
+
+fn record_blocked(page: &str, blocked_url: &str) {
+    let key = site_key(page);
+    if key.is_empty() {
+        return;
+    }
+    let blocked_host = omnibox::display_host(blocked_url);
+    SITE_STATS.with(|m| {
+        let mut map = m.borrow_mut();
+        let entry = map.entry(key.to_string()).or_default();
+        entry.count += 1;
+        if !blocked_host.is_empty() && !entry.hosts.iter().any(|h| h == blocked_host) {
+            entry.hosts.insert(0, blocked_host.to_string());
+            if entry.hosts.len() > 14 {
+                entry.hosts.truncate(14);
+            }
+        }
+    });
+}
+
+fn reset_site_count(page: &str) {
+    let key = site_key(page);
+    if key.is_empty() {
+        return;
+    }
+    SITE_STATS.with(|m| {
+        m.borrow_mut().remove(key);
+    });
 }
 
 /// Starts compiling the lists, once. Called when the web engine is first
@@ -316,7 +388,9 @@ pub fn attach(webview: &ICoreWebView2) -> Result<()> {
                 if let Some(args) = args {
                     let mut uri = PWSTR::null();
                     args.Uri(&mut uri)?;
-                    *navigating.borrow_mut() = take_pwstr(uri);
+                    let next = take_pwstr(uri);
+                    reset_site_count(&next);
+                    *navigating.borrow_mut() = next;
                     restarted.set(false);
                 }
                 Ok(())
@@ -334,7 +408,11 @@ pub fn attach(webview: &ICoreWebView2) -> Result<()> {
                 }
                 let mut source = PWSTR::null();
                 sender.Source(&mut source)?;
-                if let Some(script) = cookie_script(&take_pwstr(source)) {
+                let src = take_pwstr(source);
+                if is_on(&src) && is_aggressive() {
+                    inject::execute_without_gesture(&sender, SHIELD_PRO);
+                }
+                if let Some(script) = cookie_script(&src) {
                     inject::execute_without_gesture(&sender, &script);
                 }
                 Ok(())
@@ -368,8 +446,10 @@ pub fn attach(webview: &ICoreWebView2) -> Result<()> {
                     return Ok(());
                 }
                 SEEN.fetch_add(1, Ordering::Relaxed);
-                if should_block(&uri, &page.borrow(), context) {
+                let current_page = page.borrow();
+                if should_block(&uri, &current_page, context) {
                     BLOCKED.fetch_add(1, Ordering::Relaxed);
+                    record_blocked(&current_page, &uri);
                     #[cfg(debug_assertions)]
                     eprintln!("shield: blocked {uri}");
                     let response = env.CreateWebResourceResponse(None::<&IStream>, 403, w!("Blocked"), w!(""))?;

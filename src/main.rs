@@ -59,6 +59,7 @@ mod session;
 mod settings;
 mod settings_window;
 mod shield;
+mod shield_popup;
 mod shortcuts;
 mod sound_popup;
 mod space_card;

@@ -34,6 +34,8 @@ pub enum Hit {
     Sound,
     /// Built-in FiB Music extension button (YouTube ad-free playlist player).
     Music,
+    /// FiB Shields ad/tracker blocker button with live blocked counter badge.
+    Shield,
     /// The address of the live page, at the top of the column: a click
     /// opens the field on it.
     Address,
@@ -263,6 +265,8 @@ pub struct Layout {
     pub sound: Rect,
     /// Built-in Music extension button, just left of Sound.
     pub music: Rect,
+    /// FiB Shields button, just left of Music.
+    pub shield: Rect,
     /// The window's caption band and buttons (there is no title bar).
     pub frame: Frame,
     /// The zoom level of the live page, when it is not 100 %: left of the
@@ -451,7 +455,7 @@ pub fn layout_chrome_with(
     } else if toolbar {
         layout_horizontal(tabs, groups, width, height, m)
     } else {
-        let controls = m.px(SETTINGS_W + 2) * 2 + extensions.map_or(0, |n| m.px(SETTINGS_W + 2) + shown_marks(n, width / 4, m) as i32 * m.px(30));
+        let controls = m.px(SETTINGS_W + 2) * 3 + extensions.map_or(0, |n| m.px(SETTINGS_W + 2) + shown_marks(n, width / 4, m) as i32 * m.px(30));
         layout_one_row(tabs, groups, width, height, m, controls + chips)
     };
     if vertical {
@@ -496,7 +500,7 @@ fn place_address_bar(layout: &mut Layout, m: &Metrics) {
     let end = [layout.profile, layout.update, layout.zoom.map(|z| z.rect), layout.extension_marks.first().copied()]
         .into_iter()
         .flatten()
-        .chain([layout.extensions, layout.music, layout.sound, layout.settings])
+        .chain([layout.extensions, layout.shield, layout.music, layout.sound, layout.settings])
         .filter(|r| r.width() > 0)
         .map(|r| r.left)
         .min()
@@ -602,6 +606,7 @@ fn leftmost_control(layout: &Layout) -> Rect {
         .first()
         .copied()
         .or((layout.extensions.width() > 0).then_some(layout.extensions))
+        .or((layout.shield.width() > 0).then_some(layout.shield))
         .or((layout.music.width() > 0).then_some(layout.music))
         .or((layout.sound.width() > 0).then_some(layout.sound))
         .unwrap_or(layout.settings)
@@ -687,12 +692,16 @@ fn place_sound(layout: &mut Layout, m: &Metrics) {
     layout.sound = Rect::new(right - gear.width(), gear.top, right, gear.bottom);
     let mright = layout.sound.left - gap;
     layout.music = Rect::new(mright - gear.width(), gear.top, mright, gear.bottom);
+    let sright = layout.music.left - gap;
+    layout.shield = Rect::new(sright - gear.width(), gear.top, sright, gear.bottom);
 }
 
 fn place_extensions(layout: &mut Layout, pinned: usize, reserve: i32, m: &Metrics) {
     let (mark_w, gap) = (m.px(28), m.px(2));
     let gear = layout.settings;
-    let right = if layout.music.width() > 0 {
+    let right = if layout.shield.width() > 0 {
+        layout.shield.left - gap
+    } else if layout.music.width() > 0 {
         layout.music.left - gap
     } else if layout.sound.width() > 0 {
         layout.sound.left - gap
@@ -1149,6 +1158,9 @@ impl Layout {
         if self.music.contains(x, y) {
             return Some(Hit::Music);
         }
+        if self.shield.contains(x, y) {
+            return Some(Hit::Shield);
+        }
         // Beside the gear, also where the gear is out of the strip (the top
         // bar of side tabs).
         if self.extensions.contains(x, y) {
@@ -1255,6 +1267,8 @@ pub struct Paint<'a> {
     pub window_muted: bool,
     pub window_volume: u8,
     pub music_playing: bool,
+    pub shield_up: bool,
+    pub shield_blocked: u64,
 }
 
 impl From<Rect> for RectF {
@@ -1788,6 +1802,13 @@ fn paint_controls(g: &Painter, p: &Paint) {
         let ink = if p.music_playing { pal.accent } else { pal.ink_muted.mix(pal.ink, over) };
         draw_music(g, btn, ink, p.scale);
     }
+    if p.layout.shield.width() > 0 {
+        let btn: RectF = p.layout.shield.into();
+        let over = p.motion.hover(HoverKey::Shield);
+        ghost_ground(g, btn, radius, over, p.motion.pressed(HoverKey::Shield), pal);
+        let ink = if p.shield_up { pal.accent } else { pal.ink_muted.mix(pal.ink, over) };
+        draw_shield(g, btn, ink, p.shield_up, p.shield_blocked, p.scale);
+    }
     if let Some(zoom) = p.layout.zoom {
         paint_zoom(g, zoom, p);
     }
@@ -2072,6 +2093,7 @@ pub enum HoverKey {
     Settings,
     Sound,
     Music,
+    Shield,
     Address,
     SiteInfo,
     Zoom,
@@ -2096,6 +2118,7 @@ impl HoverKey {
             Hit::Settings => [Some(HoverKey::Settings), None],
             Hit::Sound => [Some(HoverKey::Sound), None],
             Hit::Music => [Some(HoverKey::Music), None],
+            Hit::Shield => [Some(HoverKey::Shield), None],
             Hit::Address => [Some(HoverKey::Address), None],
             Hit::SiteInfo => [Some(HoverKey::SiteInfo), Some(HoverKey::Address)],
             Hit::Zoom => [Some(HoverKey::Zoom), None],
@@ -2691,6 +2714,7 @@ impl Motion {
         control(HoverKey::Settings, layout.settings);
         control(HoverKey::Sound, layout.sound);
         control(HoverKey::Music, layout.music);
+        control(HoverKey::Shield, layout.shield);
         if let Some(mark) = layout.space_mark {
             control(HoverKey::SpaceMark, mark);
         }
@@ -2822,4 +2846,31 @@ fn draw_music(g: &Painter, rect: RectF, color: Rgb, scale: f32) {
     let r = 2.2 * s;
     g.round(RectF::new(cx - 5.6 * s, cy + 1.4 * s, cx - 5.6 * s + r * 2.0, cy + 1.4 * s + r * 1.7), r, color);
     g.round(RectF::new(cx + 0.8 * s, cy + 0.4 * s, cx + 0.8 * s + r * 2.0, cy + 0.4 * s + r * 1.7), r, color);
+}
+
+/// Draws a Brave-style FiB Shield icon with a live blocked-count badge.
+fn draw_shield(g: &Painter, rect: RectF, color: Rgb, up: bool, blocked: u64, scale: f32) {
+    let (cx, cy) = rect.center();
+    let s = scale;
+    let pts = [
+        (cx, cy - 6.2 * s),
+        (cx + 5.2 * s, cy - 3.8 * s),
+        (cx + 4.4 * s, cy + 1.8 * s),
+        (cx, cy + 6.4 * s),
+        (cx - 4.4 * s, cy + 1.8 * s),
+        (cx - 5.2 * s, cy - 3.8 * s),
+    ];
+    if up {
+        g.polygon(&pts, Color::from(color).with_alpha(0.22));
+    }
+    let outline_pts = [pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[0]];
+    g.polyline(&outline_pts, (1.4 * s).max(1.0), color);
+    if up && blocked > 0 {
+        let badge_txt = if blocked > 99 { "99+".to_string() } else { blocked.to_string() };
+        let bw = if blocked > 99 { 18.0 * s } else if blocked > 9 { 14.0 * s } else { 11.0 * s };
+        let bh = 11.0 * s;
+        let br = RectF::new(rect.right - bw - 1.0 * s, rect.bottom - bh - 1.0 * s, rect.right - 1.0 * s, rect.bottom - 1.0 * s);
+        g.round(br, bh * 0.5, color);
+        g.text(&badge_txt, br, Font::new(8.0 * s, 700, Align::Center), Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+    }
 }

@@ -174,6 +174,8 @@ impl Owned {
             window_muted: false,
             window_volume: 100,
             music_playing: false,
+            shield_up: true,
+            shield_blocked: 0,
             layout: &self.layout,
             tabs: &infos,
             active: Some(self.id),
