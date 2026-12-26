@@ -30,6 +30,8 @@ pub enum Hit {
     Nav(NavButton),
     /// The gear: Settings, always there.
     Settings,
+    /// Per-window sound button (left-click: mute/unmute, right-click: volume menu).
+    Sound,
     /// The address of the live page, at the top of the column: a click
     /// opens the field on it.
     Address,
@@ -255,6 +257,8 @@ pub struct Layout {
     /// The gear that opens Settings: at the right end of a top strip and of
     /// the caption row, at the foot of the column.
     pub settings: Rect,
+    /// Per-window sound button, just left of Settings.
+    pub sound: Rect,
     /// The window's caption band and buttons (there is no title bar).
     pub frame: Frame,
     /// The zoom level of the live page, when it is not 100 %: left of the
@@ -443,12 +447,13 @@ pub fn layout_chrome_with(
     } else if toolbar {
         layout_horizontal(tabs, groups, width, height, m)
     } else {
-        let controls = extensions.map_or(0, |n| m.px(SETTINGS_W + 2) + shown_marks(n, width / 4, m) as i32 * m.px(30));
+        let controls = m.px(SETTINGS_W + 2) + extensions.map_or(0, |n| m.px(SETTINGS_W + 2) + shown_marks(n, width / 4, m) as i32 * m.px(30));
         layout_one_row(tabs, groups, width, height, m, controls + chips)
     };
     if vertical {
         make_card(&mut layout, m);
     }
+    place_sound(&mut layout, m);
     if let Some(pinned) = extensions {
         place_extensions(&mut layout, pinned, chips, m);
     }
@@ -487,7 +492,7 @@ fn place_address_bar(layout: &mut Layout, m: &Metrics) {
     let end = [layout.profile, layout.update, layout.zoom.map(|z| z.rect), layout.extension_marks.first().copied()]
         .into_iter()
         .flatten()
-        .chain([layout.extensions, layout.settings])
+        .chain([layout.extensions, layout.sound, layout.settings])
         .filter(|r| r.width() > 0)
         .map(|r| r.left)
         .min()
@@ -593,6 +598,7 @@ fn leftmost_control(layout: &Layout) -> Rect {
         .first()
         .copied()
         .or((layout.extensions.width() > 0).then_some(layout.extensions))
+        .or((layout.sound.width() > 0).then_some(layout.sound))
         .unwrap_or(layout.settings)
 }
 
@@ -666,10 +672,20 @@ fn shown_marks(pinned: usize, room: i32, m: &Metrics) -> usize {
 /// row, with the gap that separates back, forward and reload. Pinned ones go
 /// to its left. In the column they stop at its pad, with `reserve` kept
 /// free before it (for the chips).
+fn place_sound(layout: &mut Layout, m: &Metrics) {
+    let gear = layout.settings;
+    if gear.width() <= 0 {
+        return;
+    }
+    let gap = m.px(2);
+    let right = gear.left - gap;
+    layout.sound = Rect::new(right - gear.width(), gear.top, right, gear.bottom);
+}
+
 fn place_extensions(layout: &mut Layout, pinned: usize, reserve: i32, m: &Metrics) {
     let (mark_w, gap) = (m.px(28), m.px(2));
     let gear = layout.settings;
-    let right = gear.left - gap;
+    let right = if layout.sound.width() > 0 { layout.sound.left - gap } else { gear.left - gap };
     layout.extensions = Rect::new(right - gear.width(), gear.top, right, gear.bottom);
     let room = if layout.gear_at_foot() {
         layout.extensions.left - m.px(8) - reserve
@@ -1114,6 +1130,9 @@ impl Layout {
         if self.settings.contains(x, y) {
             return Some(Hit::Settings);
         }
+        if self.sound.contains(x, y) {
+            return Some(Hit::Sound);
+        }
         // Beside the gear, also where the gear is out of the strip (the top
         // bar of side tabs).
         if self.extensions.contains(x, y) {
@@ -1217,6 +1236,8 @@ pub struct Paint<'a> {
     /// The live tab's page is shown as secure (`omnibox::is_secure`): it is
     /// https and its host had no certificate error.
     pub address_secure: bool,
+    pub window_muted: bool,
+    pub window_volume: u8,
 }
 
 impl From<Rect> for RectF {
@@ -1735,6 +1756,14 @@ fn paint_controls(g: &Painter, p: &Paint) {
         ghost_ground(g, gear, radius, over, p.motion.pressed(HoverKey::Settings), pal);
         draw_gear(g, gear, pal.ink_muted.mix(pal.ink, over), p.scale);
     }
+    if p.layout.sound.width() > 0 {
+        let btn: RectF = p.layout.sound.into();
+        let over = p.motion.hover(HoverKey::Sound);
+        ghost_ground(g, btn, radius, over, p.motion.pressed(HoverKey::Sound), pal);
+        let muted = p.window_muted || p.window_volume == 0;
+        let ink = if muted { pal.accent } else { pal.ink_muted.mix(pal.ink, over) };
+        draw_sound(g, btn, ink, muted, p.window_volume, p.scale);
+    }
     if let Some(zoom) = p.layout.zoom {
         paint_zoom(g, zoom, p);
     }
@@ -2017,6 +2046,7 @@ pub enum HoverKey {
     Window(WindowButton),
     Nav(NavButton),
     Settings,
+    Sound,
     Address,
     SiteInfo,
     Zoom,
@@ -2039,6 +2069,7 @@ impl HoverKey {
             Hit::Window(b) => [Some(HoverKey::Window(b)), None],
             Hit::Nav(b) => [Some(HoverKey::Nav(b)), None],
             Hit::Settings => [Some(HoverKey::Settings), None],
+            Hit::Sound => [Some(HoverKey::Sound), None],
             Hit::Address => [Some(HoverKey::Address), None],
             Hit::SiteInfo => [Some(HoverKey::SiteInfo), Some(HoverKey::Address)],
             Hit::Zoom => [Some(HoverKey::Zoom), None],
@@ -2632,6 +2663,7 @@ impl Motion {
             control(HoverKey::PinnedExtension(i), *mark);
         }
         control(HoverKey::Settings, layout.settings);
+        control(HoverKey::Sound, layout.sound);
         if let Some(mark) = layout.space_mark {
             control(HoverKey::SpaceMark, mark);
         }
@@ -2722,3 +2754,30 @@ pub fn changed_area(old: &Sheet, new: &Sheet) -> Option<RectF> {
 #[path = "../tests/unit/tabbar.rs"]
 #[rustfmt::skip]
 mod tests;
+
+
+/// Draws a crisp speaker icon for the per-window sound button.
+fn draw_sound(g: &Painter, rect: RectF, color: Rgb, muted: bool, volume: u8, scale: f32) {
+    let (cx, cy) = rect.center();
+    let s = scale;
+    // Speaker body + cone
+    let pts = [
+        (cx - 5.5 * s, cy - 2.2 * s),
+        (cx - 2.6 * s, cy - 2.2 * s),
+        (cx + 0.6 * s, cy - 5.0 * s),
+        (cx + 0.6 * s, cy + 5.0 * s),
+        (cx - 2.6 * s, cy + 2.2 * s),
+        (cx - 5.5 * s, cy + 2.2 * s),
+    ];
+    g.polygon(&pts, color);
+    let w = (1.4 * s).max(1.0);
+    if muted {
+        g.line((cx + 2.5 * s, cy - 2.8 * s), (cx + 6.3 * s, cy + 2.8 * s), w, color);
+        g.line((cx + 6.3 * s, cy - 2.8 * s), (cx + 2.5 * s, cy + 2.8 * s), w, color);
+    } else {
+        g.arc(cx + 1.2 * s, cy, 3.0 * s, -0.75, 1.5, w, color);
+        if volume > 50 {
+            g.arc(cx + 1.2 * s, cy, 5.4 * s, -0.75, 1.5, w, color);
+        }
+    }
+}

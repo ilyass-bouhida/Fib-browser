@@ -607,6 +607,8 @@ impl App {
         let layout = self.beside_layout(&infos, &groups);
         let active = self.tabs.space_by_id(id).and_then(|s| s.last_active);
         let paint = tabbar::Paint {
+            window_muted: self.sound.muted,
+            window_volume: self.sound.volume,
             layout: &layout,
             tabs: &infos,
             active,

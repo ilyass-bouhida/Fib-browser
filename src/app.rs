@@ -53,6 +53,7 @@ mod power_ui;
 mod preload_ui;
 mod private_tabs;
 mod profiles_ui;
+mod sound_ui;
 mod spaces_ui;
 mod split_hint;
 mod split_ui;
@@ -265,6 +266,7 @@ struct App {
     lock: lock_ui::LockUi,
     /// Native Windows Media Foundation YouTube watch mode (`video_ui`).
     video: video_ui::VideoUi,
+    sound: sound_ui::SoundUi,
     /// Last explicit reload on a tab, to escalate a repeated F5/hard-reload
     /// into compositor surface recovery or full view recreation.
     last_reload: Option<(u64, Instant)>,
@@ -665,6 +667,7 @@ pub fn run() -> windows::core::Result<()> {
         profiles: crate::profile_launch::load(),
         lock: Default::default(),
         video: Default::default(),
+        sound: Default::default(),
         last_reload: None,
         secondary,
         torn: tear_ui::Arrival::new(launch.torn_from, launch.look.clone(), tab_comes),
@@ -1743,6 +1746,8 @@ impl App {
             nav: self.nav.state,
             tabs_dx,
             address_secure: self.tabs.active_tab().is_some_and(|t| omnibox::is_secure(&t.url, &self.cert_hosts)),
+            window_muted: self.sound.muted,
+            window_volume: self.sound.volume,
         };
         let bar = crate::bookmark_bar::BarPaint {
             layout: &self.layout,
@@ -2671,6 +2676,7 @@ impl App {
                         crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
                     }
                 }
+                self.apply_window_sound_to_tab(id);
                 if self.tabs.active == Some(id) {
                     self.schedule_settle_trim();
                 }
@@ -2694,6 +2700,7 @@ impl App {
                 {
                     crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
                 }
+                self.apply_window_sound_to_tab(id);
                 if self.tabs.active == Some(id) {
                     self.refresh_nav();
                     self.schedule_settle_trim();
@@ -2732,6 +2739,7 @@ impl App {
                 {
                     crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
                 }
+                self.apply_window_sound_to_tab(id);
                 if self.tabs.active == Some(id) {
                     self.refresh_nav();
                     self.schedule_settle_trim();
@@ -2764,6 +2772,7 @@ impl App {
                 {
                     crate::inject::execute_without_gesture(&web.webview, crate::inject::YOUTUBE_LITE);
                 }
+                self.apply_window_sound_to_tab(id);
                 if self.tabs.active == Some(id) {
                     self.refresh_nav();
                     self.schedule_settle_trim();
@@ -2891,7 +2900,7 @@ impl App {
                 if tab.zoom != 1.0 {
                     web.set_zoom(tab.zoom);
                 }
-                if tab.muted {
+                if tab.muted || self.sound.muted {
                     web.set_muted(true);
                 }
                 let url = if tab.url.is_empty() { "about:blank".to_string() } else { tab.url.clone() };
@@ -3487,6 +3496,11 @@ impl App {
                 self.close_omnibar();
                 self.open_settings();
             }
+            Some(Hit::Sound) => {
+                self.motion.press(tabbar::HoverKey::Sound);
+                self.close_omnibar();
+                self.toggle_window_mute();
+            }
             Some(Hit::Zoom) => {
                 self.close_omnibar();
                 self.reset_zoom();
@@ -3528,6 +3542,10 @@ impl App {
         }
         if let Some(Hit::SpaceMark) = self.layout.hit(x, y) {
             self.space_menu(x, y, self.tabs.space);
+            return;
+        }
+        if let Some(Hit::Sound) = self.layout.hit(x, y) {
+            self.sound_menu(x, y);
             return;
         }
         if let Some(Hit::Profile) = self.layout.hit(x, y) {
@@ -3727,8 +3745,9 @@ impl App {
     fn toggle_mute(&mut self, id: u64) {
         let Some(tab) = self.tabs.get_mut(id) else { return };
         tab.muted = !tab.muted;
+        let muted = tab.muted || self.sound.muted;
         if let Live::Ready(web) = &tab.live {
-            web.set_muted(tab.muted);
+            web.set_muted(muted);
         }
         self.invalidate();
     }

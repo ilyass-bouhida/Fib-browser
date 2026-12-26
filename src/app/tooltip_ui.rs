@@ -69,6 +69,7 @@ impl App {
         };
         match hit {
             Hit::Settings => Some(with_chord("Settings", Command::Settings)),
+            Hit::Sound => Some(self.sound_tooltip()),
             Hit::SiteInfo => Some("View site information".to_string()),
             Hit::Zoom => Some(with_chord("Reset zoom to 100%", Command::ResetZoom)),
             Hit::Update => self.update.as_deref().map(super::update_ui::restart_label),
@@ -89,6 +90,7 @@ impl App {
     fn tip_anchor(&self, hit: Hit) -> Option<Rect> {
         match hit {
             Hit::Settings => Some(self.layout.settings),
+            Hit::Sound => Some(self.layout.sound),
             Hit::SiteInfo => self.layout.site_info(),
             Hit::Zoom => self.layout.zoom.map(|z| z.rect),
             Hit::Update => self.layout.update,

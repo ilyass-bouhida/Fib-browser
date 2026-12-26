@@ -171,6 +171,8 @@ impl Owned {
         };
         let infos = [info];
         let paint = tabbar::Paint {
+            window_muted: false,
+            window_volume: 100,
             layout: &self.layout,
             tabs: &infos,
             active: Some(self.id),
