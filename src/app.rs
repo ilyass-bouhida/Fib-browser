@@ -1288,6 +1288,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             with_app(|app| app.on_video_dblclick());
             LRESULT(0)
         }
+        crate::sound_popup::WM_APP_SOUND_CHANGE => {
+            with_app(|app| app.on_sound_popup_change(wparam.0 as u8, lparam.0 != 0));
+            LRESULT(0)
+        }
         WM_APP_REPAINT => {
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -1331,6 +1335,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let shift = wparam.0 & 0x0004 != 0; // MK_SHIFT
             let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
             if !horizontal && !shift {
+                let mut pt =
+                    POINT { x: (lparam.0 & 0xFFFF) as i16 as i32, y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32 };
+                unsafe {
+                    let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
+                }
+                if with_app(|app| app.sound_wheel(pt.x, pt.y, delta)) == Some(true) {
+                    return LRESULT(0);
+                }
                 if with_app(|app| app.video_wheel(delta)) == Some(true) {
                     return LRESULT(0);
                 }
@@ -3499,7 +3511,7 @@ impl App {
             Some(Hit::Sound) => {
                 self.motion.press(tabbar::HoverKey::Sound);
                 self.close_omnibar();
-                self.toggle_window_mute();
+                self.open_sound_popup();
             }
             Some(Hit::Zoom) => {
                 self.close_omnibar();

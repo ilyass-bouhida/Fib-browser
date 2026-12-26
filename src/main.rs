@@ -58,6 +58,7 @@ mod settings;
 mod settings_window;
 mod shield;
 mod shortcuts;
+mod sound_popup;
 mod space_card;
 mod spaces;
 mod split;

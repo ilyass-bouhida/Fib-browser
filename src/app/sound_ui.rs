@@ -88,12 +88,45 @@ impl App {
         }
     }
 
+    /// Opens the 0%-100% interactive volume slider popup below the speaker icon.
+    pub(super) fn open_sound_popup(&mut self) {
+        let anchor = self.layout.sound.win();
+        let _ = crate::sound_popup::open(
+            self.hwnd,
+            anchor,
+            self.palette,
+            self.scale,
+            self.sound.volume,
+            self.sound.muted,
+        );
+    }
+
+    /// Handles live 0%-100% slider/mute updates from `sound_popup`.
+    pub(super) fn on_sound_popup_change(&mut self, volume: u8, muted: bool) {
+        self.sound.volume = volume.min(100);
+        self.sound.muted = muted || self.sound.volume == 0;
+        self.apply_window_sound_all();
+        self.invalidate();
+    }
+
+    /// Mouse wheel directly over the speaker icon adjusts window volume by +/-5% (0%-100%).
+    pub(super) fn sound_wheel(&mut self, x: i32, y: i32, delta: i32) -> bool {
+        if !self.layout.sound.contains(x, y) {
+            return false;
+        }
+        let step = if delta > 0 { 5i32 } else { -5i32 };
+        let base = if self.sound.muted { 0i32 } else { self.sound.volume as i32 };
+        let next = (base + step).clamp(0, 100) as u8;
+        self.set_window_volume(next);
+        true
+    }
+
     /// Tooltip text for the window sound button.
     pub(super) fn sound_tooltip(&self) -> String {
         if self.sound.muted {
-            "Window muted (click to unmute, right-click for volume)".to_string()
+            "Window muted — click for 0–100% slider, scroll to adjust, right-click for tabs".to_string()
         } else {
-            format!("Window sound: {}% (click to mute, right-click for volume)", self.sound.volume)
+            format!("Window sound: {}% — click for 0–100% slider, scroll to adjust", self.sound.volume)
         }
     }
 
