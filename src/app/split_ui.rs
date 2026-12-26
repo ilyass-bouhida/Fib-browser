@@ -493,7 +493,7 @@ impl App {
         match chosen {
             Some(Row::Switch(id)) => self.split_beside(id, taken),
             Some(Row::Go(url)) => self.split_open(&url, taken),
-            Some(Row::Info | Row::Panel(_) | Row::InstallExtension(_)) => {}
+            Some(Row::Info | Row::Panel(_) | Row::InstallExtension(_) | Row::ClearHistory) => {}
             None if text.trim().is_empty() => {
                 if let Some(url) = self.tabs.active_tab().map(|t| t.url.clone()) {
                     self.split_open(&url, taken);

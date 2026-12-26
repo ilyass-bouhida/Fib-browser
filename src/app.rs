@@ -185,6 +185,8 @@ enum Row {
     Panel(panel_ui::Item),
     /// A pasted Web Store link: install that extension.
     InstallExtension(String),
+    /// Clears all saved search and browsing history.
+    ClearHistory,
 }
 
 struct App {
@@ -3955,6 +3957,12 @@ impl App {
             Signal::Delete { row } => {
                 if let Mode::Panel(kind) = mode {
                     self.panel_delete(kind, row);
+                } else if matches!(mode, Mode::Address | Mode::NewTab | Mode::NewPrivateTab)
+                    && let Some(Row::Go(url)) = self.rows.get(row).cloned()
+                    && self.history.remove(&url)
+                {
+                    self.save(true);
+                    self.refresh_rows(false);
                 }
             }
         }
@@ -4009,7 +4017,7 @@ impl App {
                 {
                     self.omnibar.complete_inline(text, &completion);
                 }
-                let history = self
+                let history: Vec<_> = self
                     .history
                     .suggest(text, 8, unix_now())
                     .into_iter()
@@ -4019,9 +4027,13 @@ impl App {
                         (format!("{title}    {address}"), Row::Go(e.url.clone()))
                     })
                     .collect();
+                let has_history = !history.is_empty();
                 let mut rows = self.with_bookmark_suggestions(text, history);
                 if let Some(row) = self.extension_row(text) {
                     rows.insert(0, row);
+                }
+                if has_history {
+                    rows.push(("Clear all search history".to_string(), Row::ClearHistory));
                 }
                 rows
             }
@@ -4093,6 +4105,11 @@ impl App {
             (_, Some(Row::InstallExtension(id))) => {
                 self.close_omnibar();
                 self.install_from_store(&id, None);
+            }
+            (_, Some(Row::ClearHistory)) => {
+                self.history.clear();
+                self.save(true);
+                self.refresh_rows(false);
             }
             (_, Some(Row::Info | Row::Panel(_))) => {}
             (_, None) => {

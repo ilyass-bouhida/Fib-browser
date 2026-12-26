@@ -2150,21 +2150,27 @@ fn paint_row(g: &Painter, rect: RectF, text: &str, picked: f32, hovered: f32, pa
         }
     }
     let x = x + (size::MARK + 10.0) * scale;
-    let right = rect.right - 12.0 * scale;
+    let show_delete = parts.address.is_some() && (hovered > 0.05 || picked > 0.05);
+    let right = if show_delete { rect.right - 34.0 * scale } else { rect.right - 12.0 * scale };
     let title_font = Font::new(size::TEXT * scale, size::REGULAR, Align::Leading);
     let detail_font = Font::new(size::TEXT_SMALL * scale, size::REGULAR, Align::Leading);
     if parts.detail.is_empty() {
         g.text(parts.title, RectF::new(x, rect.top, right, rect.bottom), title_font, pal.ink);
-        return;
+    } else {
+        let room = right - x;
+        let title_w = g.measure(parts.title, title_font).min(room * 0.66);
+        g.text(parts.title, RectF::new(x, rect.top, x + title_w + 1.0, rect.bottom), title_font, pal.ink);
+        let detail_x = x + title_w + 10.0 * scale;
+        if detail_x < right {
+            g.text(&parts.detail, RectF::new(detail_x, rect.top, right, rect.bottom), detail_font, pal.ink_muted);
+        }
     }
-    // The title takes what it needs, up to two thirds of the row; the
-    // detail what is left.
-    let room = right - x;
-    let title_w = g.measure(parts.title, title_font).min(room * 0.66);
-    g.text(parts.title, RectF::new(x, rect.top, x + title_w + 1.0, rect.bottom), title_font, pal.ink);
-    let detail_x = x + title_w + 10.0 * scale;
-    if detail_x < right {
-        g.text(&parts.detail, RectF::new(detail_x, rect.top, right, rect.bottom), detail_font, pal.ink_muted);
+    if show_delete {
+        let dx = rect.right - 18.0 * scale;
+        let r = 3.8 * scale;
+        let w = (1.3 * scale).max(1.0);
+        g.line((dx - r, cy - r), (dx + r, cy + r), w, pal.ink_muted);
+        g.line((dx + r, cy - r), (dx - r, cy + r), w, pal.ink_muted);
     }
 }
 
@@ -2243,6 +2249,29 @@ unsafe extern "system" fn list_proc(
             set_hovered(hwnd, row);
         }
         WM_MOUSELEAVE => set_hovered(hwnd, None),
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let mut client = RECT::default();
+            unsafe {
+                let _ = GetClientRect(hwnd, &mut client);
+            }
+            let scale: f32 = INSTANCE.with(|i| i.get()).map_or(1.0, |o| unsafe { (*o).scale });
+            if x >= client.right - (32.0 * scale).round() as i32 {
+                let found = unsafe { SendMessageW(hwnd, LB_ITEMFROMPOINT, None, Some(lparam)).0 as u32 };
+                if (found >> 16) == 0 {
+                    let list_row = (found & 0xFFFF) as usize;
+                    if RowParts::of(&item_text(list_row)).address.is_some() {
+                        let row = INSTANCE.with(|i| i.get()).map_or(list_row, |o| unsafe {
+                            let o = &*o;
+                            let count = ROWS.with(|r| r.borrow().len());
+                            if o.upward() && list_row < count { count - 1 - list_row } else { list_row }
+                        });
+                        signal(Signal::Delete { row });
+                        return LRESULT(0);
+                    }
+                }
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
