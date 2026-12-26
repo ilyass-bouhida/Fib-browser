@@ -173,6 +173,7 @@ impl Owned {
         let paint = tabbar::Paint {
             window_muted: false,
             window_volume: 100,
+            music_playing: false,
             layout: &self.layout,
             tabs: &infos,
             active: Some(self.id),

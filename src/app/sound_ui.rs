@@ -74,6 +74,7 @@ impl App {
                 crate::inject::execute_without_gesture(&web.webview, &script);
             }
         }
+        self.sync_music_with_window_sound();
     }
 
     /// Applies this window's mute and volume to a single tab (after navigation or wake).

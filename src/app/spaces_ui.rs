@@ -609,6 +609,7 @@ impl App {
         let paint = tabbar::Paint {
             window_muted: self.sound.muted,
             window_volume: self.sound.volume,
+            music_playing: self.music.playing,
             layout: &layout,
             tabs: &infos,
             active,

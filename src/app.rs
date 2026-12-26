@@ -45,6 +45,7 @@ mod hovercard_ui;
 mod lock_ui;
 mod look_ui;
 mod memory_ui;
+mod music_ui;
 mod nav_ui;
 mod notify_ui;
 mod panel_ui;
@@ -267,6 +268,7 @@ struct App {
     /// Native Windows Media Foundation YouTube watch mode (`video_ui`).
     video: video_ui::VideoUi,
     sound: sound_ui::SoundUi,
+    music: music_ui::MusicUi,
     /// Last explicit reload on a tab, to escalate a repeated F5/hard-reload
     /// into compositor surface recovery or full view recreation.
     last_reload: Option<(u64, Instant)>,
@@ -668,6 +670,7 @@ pub fn run() -> windows::core::Result<()> {
         lock: Default::default(),
         video: Default::default(),
         sound: Default::default(),
+        music: Default::default(),
         last_reload: None,
         secondary,
         torn: tear_ui::Arrival::new(launch.torn_from, launch.look.clone(), tab_comes),
@@ -1292,6 +1295,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             with_app(|app| app.on_sound_popup_change(wparam.0 as u8, lparam.0 != 0));
             LRESULT(0)
         }
+        crate::music::WM_APP_MUSIC_CMD => {
+            with_app(|app| app.on_music_commands());
+            LRESULT(0)
+        }
+        crate::music::WM_APP_MUSIC_PLAYLIST => {
+            with_app(|app| app.on_music_playlist_loaded());
+            LRESULT(0)
+        }
+        crate::music::WM_APP_MUSIC_TRACK_URL => {
+            with_app(|app| app.on_music_track_resolved());
+            LRESULT(0)
+        }
+        crate::music::WM_APP_MUSIC_EVENT => {
+            with_app(|app| app.on_music_event(wparam.0 as u32));
+            LRESULT(0)
+        }
         WM_APP_REPAINT => {
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -1760,6 +1779,7 @@ impl App {
             address_secure: self.tabs.active_tab().is_some_and(|t| omnibox::is_secure(&t.url, &self.cert_hosts)),
             window_muted: self.sound.muted,
             window_volume: self.sound.volume,
+            music_playing: self.music.playing,
         };
         let bar = crate::bookmark_bar::BarPaint {
             layout: &self.layout,
@@ -3513,6 +3533,11 @@ impl App {
                 self.close_omnibar();
                 self.open_sound_popup();
             }
+            Some(Hit::Music) => {
+                self.motion.press(tabbar::HoverKey::Music);
+                self.close_omnibar();
+                self.open_music_popup();
+            }
             Some(Hit::Zoom) => {
                 self.close_omnibar();
                 self.reset_zoom();
@@ -4237,6 +4262,7 @@ impl App {
         }
         self.save(true);
         self.video_shutdown();
+        self.music_shutdown();
         self.release_spare();
         storage::flush_writes(Duration::from_secs(10));
         for tab in self.tabs.all_mut() {

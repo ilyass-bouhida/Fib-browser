@@ -30,8 +30,10 @@ pub enum Hit {
     Nav(NavButton),
     /// The gear: Settings, always there.
     Settings,
-    /// Per-window sound button (left-click: mute/unmute, right-click: volume menu).
+    /// Per-window sound button (left-click: volume slider, right-click: menu).
     Sound,
+    /// Built-in FiB Music extension button (YouTube ad-free playlist player).
+    Music,
     /// The address of the live page, at the top of the column: a click
     /// opens the field on it.
     Address,
@@ -259,6 +261,8 @@ pub struct Layout {
     pub settings: Rect,
     /// Per-window sound button, just left of Settings.
     pub sound: Rect,
+    /// Built-in Music extension button, just left of Sound.
+    pub music: Rect,
     /// The window's caption band and buttons (there is no title bar).
     pub frame: Frame,
     /// The zoom level of the live page, when it is not 100 %: left of the
@@ -447,7 +451,7 @@ pub fn layout_chrome_with(
     } else if toolbar {
         layout_horizontal(tabs, groups, width, height, m)
     } else {
-        let controls = m.px(SETTINGS_W + 2) + extensions.map_or(0, |n| m.px(SETTINGS_W + 2) + shown_marks(n, width / 4, m) as i32 * m.px(30));
+        let controls = m.px(SETTINGS_W + 2) * 2 + extensions.map_or(0, |n| m.px(SETTINGS_W + 2) + shown_marks(n, width / 4, m) as i32 * m.px(30));
         layout_one_row(tabs, groups, width, height, m, controls + chips)
     };
     if vertical {
@@ -492,7 +496,7 @@ fn place_address_bar(layout: &mut Layout, m: &Metrics) {
     let end = [layout.profile, layout.update, layout.zoom.map(|z| z.rect), layout.extension_marks.first().copied()]
         .into_iter()
         .flatten()
-        .chain([layout.extensions, layout.sound, layout.settings])
+        .chain([layout.extensions, layout.music, layout.sound, layout.settings])
         .filter(|r| r.width() > 0)
         .map(|r| r.left)
         .min()
@@ -598,6 +602,7 @@ fn leftmost_control(layout: &Layout) -> Rect {
         .first()
         .copied()
         .or((layout.extensions.width() > 0).then_some(layout.extensions))
+        .or((layout.music.width() > 0).then_some(layout.music))
         .or((layout.sound.width() > 0).then_some(layout.sound))
         .unwrap_or(layout.settings)
 }
@@ -680,12 +685,20 @@ fn place_sound(layout: &mut Layout, m: &Metrics) {
     let gap = m.px(2);
     let right = gear.left - gap;
     layout.sound = Rect::new(right - gear.width(), gear.top, right, gear.bottom);
+    let mright = layout.sound.left - gap;
+    layout.music = Rect::new(mright - gear.width(), gear.top, mright, gear.bottom);
 }
 
 fn place_extensions(layout: &mut Layout, pinned: usize, reserve: i32, m: &Metrics) {
     let (mark_w, gap) = (m.px(28), m.px(2));
     let gear = layout.settings;
-    let right = if layout.sound.width() > 0 { layout.sound.left - gap } else { gear.left - gap };
+    let right = if layout.music.width() > 0 {
+        layout.music.left - gap
+    } else if layout.sound.width() > 0 {
+        layout.sound.left - gap
+    } else {
+        gear.left - gap
+    };
     layout.extensions = Rect::new(right - gear.width(), gear.top, right, gear.bottom);
     let room = if layout.gear_at_foot() {
         layout.extensions.left - m.px(8) - reserve
@@ -1133,6 +1146,9 @@ impl Layout {
         if self.sound.contains(x, y) {
             return Some(Hit::Sound);
         }
+        if self.music.contains(x, y) {
+            return Some(Hit::Music);
+        }
         // Beside the gear, also where the gear is out of the strip (the top
         // bar of side tabs).
         if self.extensions.contains(x, y) {
@@ -1238,6 +1254,7 @@ pub struct Paint<'a> {
     pub address_secure: bool,
     pub window_muted: bool,
     pub window_volume: u8,
+    pub music_playing: bool,
 }
 
 impl From<Rect> for RectF {
@@ -1764,6 +1781,13 @@ fn paint_controls(g: &Painter, p: &Paint) {
         let ink = if muted { pal.accent } else { pal.ink_muted.mix(pal.ink, over) };
         draw_sound(g, btn, ink, muted, p.window_volume, p.scale);
     }
+    if p.layout.music.width() > 0 {
+        let btn: RectF = p.layout.music.into();
+        let over = p.motion.hover(HoverKey::Music);
+        ghost_ground(g, btn, radius, over, p.motion.pressed(HoverKey::Music), pal);
+        let ink = if p.music_playing { pal.accent } else { pal.ink_muted.mix(pal.ink, over) };
+        draw_music(g, btn, ink, p.scale);
+    }
     if let Some(zoom) = p.layout.zoom {
         paint_zoom(g, zoom, p);
     }
@@ -2047,6 +2071,7 @@ pub enum HoverKey {
     Nav(NavButton),
     Settings,
     Sound,
+    Music,
     Address,
     SiteInfo,
     Zoom,
@@ -2070,6 +2095,7 @@ impl HoverKey {
             Hit::Nav(b) => [Some(HoverKey::Nav(b)), None],
             Hit::Settings => [Some(HoverKey::Settings), None],
             Hit::Sound => [Some(HoverKey::Sound), None],
+            Hit::Music => [Some(HoverKey::Music), None],
             Hit::Address => [Some(HoverKey::Address), None],
             Hit::SiteInfo => [Some(HoverKey::SiteInfo), Some(HoverKey::Address)],
             Hit::Zoom => [Some(HoverKey::Zoom), None],
@@ -2664,6 +2690,7 @@ impl Motion {
         }
         control(HoverKey::Settings, layout.settings);
         control(HoverKey::Sound, layout.sound);
+        control(HoverKey::Music, layout.music);
         if let Some(mark) = layout.space_mark {
             control(HoverKey::SpaceMark, mark);
         }
@@ -2780,4 +2807,19 @@ fn draw_sound(g: &Painter, rect: RectF, color: Rgb, muted: bool, volume: u8, sca
             g.arc(cx + 1.2 * s, cy, 5.4 * s, -0.75, 1.5, w, color);
         }
     }
+}
+
+/// Draws a crisp double-note icon for the built-in FiB Music extension button.
+fn draw_music(g: &Painter, rect: RectF, color: Rgb, scale: f32) {
+    let (cx, cy) = rect.center();
+    let s = scale;
+    let w = (1.5 * s).max(1.0);
+    // Two stems + top beam
+    g.line((cx - 2.0 * s, cy + 3.2 * s), (cx - 2.0 * s, cy - 4.4 * s), w, color);
+    g.line((cx + 4.4 * s, cy + 2.2 * s), (cx + 4.4 * s, cy - 5.4 * s), w, color);
+    g.line((cx - 2.0 * s, cy - 4.4 * s), (cx + 4.4 * s, cy - 5.4 * s), (2.0 * s).max(1.2), color);
+    // Two note heads
+    let r = 2.2 * s;
+    g.round(RectF::new(cx - 5.6 * s, cy + 1.4 * s, cx - 5.6 * s + r * 2.0, cy + 1.4 * s + r * 1.7), r, color);
+    g.round(RectF::new(cx + 0.8 * s, cy + 0.4 * s, cx + 0.8 * s + r * 2.0, cy + 0.4 * s + r * 1.7), r, color);
 }
