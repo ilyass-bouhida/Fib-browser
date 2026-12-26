@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
   if (window.__fibShieldPro) return;
   window.__fibShieldPro = true;
 
@@ -86,4 +86,48 @@
     else document.addEventListener('DOMContentLoaded', startObs, { once: true });
     setInterval(killYtAds, 250);
   }
+
+  // 4. Anti-popunder & click-hijack guard (blocks streaming-site ad redirects & invisible overlays)
+  try {
+    const safeAuth = /(^|\.)(google|youtube|github|microsoft|live|apple|facebook|twitter|x|paypal|stripe)\.com$/i;
+    const baseDomain = (h) => {
+      const p = (h || '').toLowerCase().split('.');
+      return p.length >= 2 ? p.slice(-2).join('.') : h;
+    };
+    const origOpen = window.open.bind(window);
+    window.open = function(url, target, features) {
+      try {
+        if (url && typeof url === 'string' && /^https?:/i.test(url)) {
+          const u = new URL(url, location.href);
+          if (baseDomain(u.hostname) !== baseDomain(location.hostname) && !safeAuth.test(u.hostname)) {
+            return { closed: true, close() {}, focus() {}, blur() {}, location: { href: '' } };
+          }
+        }
+      } catch (_) {}
+      return origOpen(url, target, features);
+    };
+
+    // Strip invisible full-page click-hijack overlays (common on streaming sites)
+    const killOverlays = () => {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      if (vw < 200 || vh < 200) return;
+      document.querySelectorAll('a[target="_blank"], div[style*="z-index"], iframe[style*="z-index"]').forEach(el => {
+        try {
+          const cs = getComputedStyle(el);
+          if (cs.position !== 'fixed' && cs.position !== 'absolute') return;
+          const z = parseInt(cs.zIndex, 10);
+          if (!Number.isFinite(z) || z < 1000) return;
+          const r = el.getBoundingClientRect();
+          const huge = r.width >= vw * 0.65 && r.height >= vh * 0.55;
+          const transparent = parseFloat(cs.opacity) <= 0.05 || cs.backgroundColor === 'rgba(0, 0, 0, 0)';
+          if (huge && transparent && !el.querySelector('video, input, form')) {
+            el.remove();
+          }
+        } catch (_) {}
+      });
+    };
+    setTimeout(killOverlays, 800);
+    setInterval(killOverlays, 2500);
+  } catch (_) {}
+  // fib-popunder-guard
 })();

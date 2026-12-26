@@ -284,9 +284,19 @@ pub fn is_on(url: &str) -> bool {
 /// the person allowed popups on that site.
 pub fn popup_verdict(opener: &str, target: &str, user_initiated: bool, allowed: bool) -> popups::Verdict {
     let request = popups::Request { opener, target, user_initiated };
-    popups::decide(&request, allowed, is_on(opener), || {
-        with_engine(|f| f.should_block(target, opener, Kind::Popup)).unwrap_or(false)
-    })
+    let verdict = popups::decide(&request, allowed, is_on(opener), || {
+        with_engine(|f| {
+            f.should_block(target, opener, Kind::Popup)
+                || f.should_block(target, opener, Kind::Subdocument)
+                || f.should_block(target, opener, Kind::Other)
+        })
+        .unwrap_or(false)
+    });
+    if verdict != popups::Verdict::Open {
+        BLOCKED.fetch_add(1, Ordering::Relaxed);
+        record_blocked(opener, target);
+    }
+    verdict
 }
 
 /// What the engine has done so far and what it holds. Read on the UI
