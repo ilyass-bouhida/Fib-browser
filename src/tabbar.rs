@@ -36,6 +36,8 @@ pub enum Hit {
     Music,
     /// FiB Shields ad/tracker blocker button with live blocked counter badge.
     Shield,
+    /// Built-in FiB Media Downloader extension button (YouTube, IG Reels, TikTok).
+    MediaDl,
     /// The address of the live page, at the top of the column: a click
     /// opens the field on it.
     Address,
@@ -267,6 +269,8 @@ pub struct Layout {
     pub music: Rect,
     /// FiB Shields button, just left of Music.
     pub shield: Rect,
+    /// Built-in Media Downloader extension button, just left of Shield.
+    pub media_dl: Rect,
     /// The window's caption band and buttons (there is no title bar).
     pub frame: Frame,
     /// The zoom level of the live page, when it is not 100 %: left of the
@@ -500,7 +504,7 @@ fn place_address_bar(layout: &mut Layout, m: &Metrics) {
     let end = [layout.profile, layout.update, layout.zoom.map(|z| z.rect), layout.extension_marks.first().copied()]
         .into_iter()
         .flatten()
-        .chain([layout.extensions, layout.shield, layout.music, layout.sound, layout.settings])
+        .chain([layout.extensions, layout.media_dl, layout.shield, layout.music, layout.sound, layout.settings])
         .filter(|r| r.width() > 0)
         .map(|r| r.left)
         .min()
@@ -606,6 +610,7 @@ fn leftmost_control(layout: &Layout) -> Rect {
         .first()
         .copied()
         .or((layout.extensions.width() > 0).then_some(layout.extensions))
+        .or((layout.media_dl.width() > 0).then_some(layout.media_dl))
         .or((layout.shield.width() > 0).then_some(layout.shield))
         .or((layout.music.width() > 0).then_some(layout.music))
         .or((layout.sound.width() > 0).then_some(layout.sound))
@@ -694,12 +699,16 @@ fn place_sound(layout: &mut Layout, m: &Metrics) {
     layout.music = Rect::new(mright - gear.width(), gear.top, mright, gear.bottom);
     let sright = layout.music.left - gap;
     layout.shield = Rect::new(sright - gear.width(), gear.top, sright, gear.bottom);
+    let dright = layout.shield.left - gap;
+    layout.media_dl = Rect::new(dright - gear.width(), gear.top, dright, gear.bottom);
 }
 
 fn place_extensions(layout: &mut Layout, pinned: usize, reserve: i32, m: &Metrics) {
     let (mark_w, gap) = (m.px(28), m.px(2));
     let gear = layout.settings;
-    let right = if layout.shield.width() > 0 {
+    let right = if layout.media_dl.width() > 0 {
+        layout.media_dl.left - gap
+    } else if layout.shield.width() > 0 {
         layout.shield.left - gap
     } else if layout.music.width() > 0 {
         layout.music.left - gap
@@ -1161,6 +1170,9 @@ impl Layout {
         if self.shield.contains(x, y) {
             return Some(Hit::Shield);
         }
+        if self.media_dl.contains(x, y) {
+            return Some(Hit::MediaDl);
+        }
         // Beside the gear, also where the gear is out of the strip (the top
         // bar of side tabs).
         if self.extensions.contains(x, y) {
@@ -1269,6 +1281,7 @@ pub struct Paint<'a> {
     pub music_playing: bool,
     pub shield_up: bool,
     pub shield_blocked: u64,
+    pub media_downloading: bool,
 }
 
 impl From<Rect> for RectF {
@@ -1809,6 +1822,13 @@ fn paint_controls(g: &Painter, p: &Paint) {
         let ink = if p.shield_up { pal.accent } else { pal.ink_muted.mix(pal.ink, over) };
         draw_shield(g, btn, ink, p.shield_up, p.shield_blocked, p.scale);
     }
+    if p.layout.media_dl.width() > 0 {
+        let btn: RectF = p.layout.media_dl.into();
+        let over = p.motion.hover(HoverKey::MediaDl);
+        ghost_ground(g, btn, radius, over, p.motion.pressed(HoverKey::MediaDl), pal);
+        let ink = if p.media_downloading { pal.accent } else { pal.ink_muted.mix(pal.ink, over) };
+        draw_media_dl(g, btn, ink, p.media_downloading, p.scale);
+    }
     if let Some(zoom) = p.layout.zoom {
         paint_zoom(g, zoom, p);
     }
@@ -2094,6 +2114,7 @@ pub enum HoverKey {
     Sound,
     Music,
     Shield,
+    MediaDl,
     Address,
     SiteInfo,
     Zoom,
@@ -2119,6 +2140,7 @@ impl HoverKey {
             Hit::Sound => [Some(HoverKey::Sound), None],
             Hit::Music => [Some(HoverKey::Music), None],
             Hit::Shield => [Some(HoverKey::Shield), None],
+            Hit::MediaDl => [Some(HoverKey::MediaDl), None],
             Hit::Address => [Some(HoverKey::Address), None],
             Hit::SiteInfo => [Some(HoverKey::SiteInfo), Some(HoverKey::Address)],
             Hit::Zoom => [Some(HoverKey::Zoom), None],
@@ -2715,6 +2737,7 @@ impl Motion {
         control(HoverKey::Sound, layout.sound);
         control(HoverKey::Music, layout.music);
         control(HoverKey::Shield, layout.shield);
+        control(HoverKey::MediaDl, layout.media_dl);
         if let Some(mark) = layout.space_mark {
             control(HoverKey::SpaceMark, mark);
         }
@@ -2846,6 +2869,36 @@ fn draw_music(g: &Painter, rect: RectF, color: Rgb, scale: f32) {
     let r = 2.2 * s;
     g.round(RectF::new(cx - 5.6 * s, cy + 1.4 * s, cx - 5.6 * s + r * 2.0, cy + 1.4 * s + r * 1.7), r, color);
     g.round(RectF::new(cx + 0.8 * s, cy + 0.4 * s, cx + 0.8 * s + r * 2.0, cy + 0.4 * s + r * 1.7), r, color);
+}
+
+/// Draws a crisp download arrow + tray icon for the built-in FiB Media Downloader extension.
+fn draw_media_dl(g: &Painter, rect: RectF, color: Rgb, active: bool, scale: f32) {
+    let (cx, cy) = rect.center();
+    let s = scale;
+    let sw = (1.5 * s).max(1.0);
+    // Downward arrow shaft + head
+    g.line((cx, cy - 5.2 * s), (cx, cy + 2.2 * s), sw, color);
+    g.polyline(
+        &[(cx - 3.2 * s, cy - 0.6 * s), (cx, cy + 2.6 * s), (cx + 3.2 * s, cy - 0.6 * s)],
+        sw,
+        color,
+    );
+    // Tray base
+    g.polyline(
+        &[
+            (cx - 5.0 * s, cy + 2.8 * s),
+            (cx - 5.0 * s, cy + 5.2 * s),
+            (cx + 5.0 * s, cy + 5.2 * s),
+            (cx + 5.0 * s, cy + 2.8 * s),
+        ],
+        sw,
+        color,
+    );
+    if active {
+        let r = 2.2 * s;
+        let (dx, dy) = (cx + 5.4 * s, cy - 4.8 * s);
+        g.round(RectF::new(dx - r, dy - r, dx + r, dy + r), r, color);
+    }
 }
 
 /// Draws a Brave-style FiB Shield icon with a live blocked-count badge.

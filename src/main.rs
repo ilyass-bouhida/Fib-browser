@@ -38,6 +38,8 @@ mod legacy;
 mod link_click;
 mod lock_screen;
 mod look;
+mod media_dl;
+mod media_dl_popup;
 mod memory;
 mod menu;
 mod msg_param;

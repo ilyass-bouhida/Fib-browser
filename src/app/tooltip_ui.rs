@@ -72,6 +72,7 @@ impl App {
             Hit::Sound => Some(self.sound_tooltip()),
             Hit::Music => Some(self.music_tooltip()),
             Hit::Shield => Some(self.shield_tooltip()),
+            Hit::MediaDl => Some(self.media_dl_tooltip()),
             Hit::SiteInfo => Some("View site information".to_string()),
             Hit::Zoom => Some(with_chord("Reset zoom to 100%", Command::ResetZoom)),
             Hit::Update => self.update.as_deref().map(super::update_ui::restart_label),

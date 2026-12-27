@@ -44,6 +44,7 @@ mod groups_ui;
 mod hovercard_ui;
 mod lock_ui;
 mod look_ui;
+mod media_dl_ui;
 mod memory_ui;
 mod music_ui;
 mod nav_ui;
@@ -272,6 +273,7 @@ struct App {
     video: video_ui::VideoUi,
     sound: sound_ui::SoundUi,
     music: music_ui::MusicUi,
+    media_dl: media_dl_ui::MediaDlUi,
     /// Last explicit reload on a tab, to escalate a repeated F5/hard-reload
     /// into compositor surface recovery or full view recreation.
     last_reload: Option<(u64, Instant)>,
@@ -674,6 +676,7 @@ pub fn run() -> windows::core::Result<()> {
         video: Default::default(),
         sound: Default::default(),
         music: Default::default(),
+        media_dl: Default::default(),
         last_reload: None,
         secondary,
         torn: tear_ui::Arrival::new(launch.torn_from, launch.look.clone(), tab_comes),
@@ -1318,6 +1321,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             with_app(|app| app.on_shield_cmd(wparam.0));
             LRESULT(0)
         }
+        crate::media_dl::WM_APP_MEDIA_DL_CMD => {
+            with_app(|app| app.on_media_dl_commands());
+            LRESULT(0)
+        }
+        crate::media_dl::WM_APP_MEDIA_DL_UPDATE => {
+            with_app(|app| app.on_media_dl_update());
+            LRESULT(0)
+        }
         WM_APP_REPAINT => {
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -1789,6 +1800,7 @@ impl App {
             music_playing: self.music.playing,
             shield_up: self.active_shield_state().0,
             shield_blocked: self.active_shield_state().1,
+            media_downloading: self.media_dl.downloading,
         };
         let bar = crate::bookmark_bar::BarPaint {
             layout: &self.layout,
@@ -3551,6 +3563,11 @@ impl App {
                 self.motion.press(tabbar::HoverKey::Shield);
                 self.close_omnibar();
                 self.open_shield_popup();
+            }
+            Some(Hit::MediaDl) => {
+                self.motion.press(tabbar::HoverKey::MediaDl);
+                self.close_omnibar();
+                self.open_media_dl_popup();
             }
             Some(Hit::Zoom) => {
                 self.close_omnibar();

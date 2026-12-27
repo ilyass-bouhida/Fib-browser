@@ -176,6 +176,7 @@ impl Owned {
             music_playing: false,
             shield_up: true,
             shield_blocked: 0,
+            media_downloading: false,
             layout: &self.layout,
             tabs: &infos,
             active: Some(self.id),
