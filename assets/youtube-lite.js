@@ -17,8 +17,8 @@
     if (cin) {
       cin.querySelectorAll('canvas').forEach(c => { c.width = 1; c.height = 1; c.remove(); });
     }
-    document.querySelectorAll('video').forEach(v => {
-      if (!v.closest('#movie_player') && !v.paused) {
+    document.querySelectorAll('ytd-video-preview video, #video-preview video, ytd-moving-thumbnail-renderer video').forEach(v => {
+      if (!v.paused) {
         try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {}
       }
     });

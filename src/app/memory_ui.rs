@@ -262,7 +262,11 @@ impl App {
     }
 
     fn run_settle_trim(&mut self) {
-        if let Some(tab) = self.tabs.active_tab()
+        let playing_audio = self.tabs.active_tab().is_some_and(|tab| {
+            matches!(&tab.live, super::Live::Ready(web) if web.is_playing_audio())
+        });
+        if !playing_audio
+            && let Some(tab) = self.tabs.active_tab()
             && let super::Live::Ready(web) = &tab.live
         {
             web.purge_caches();

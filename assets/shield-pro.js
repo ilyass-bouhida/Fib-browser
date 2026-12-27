@@ -41,29 +41,41 @@
   // 3. YouTube in-stream ad neutralizer & anti-adblock bypass
   if (isYt) {
     let wasMutedBeforeAd = null;
+    let skippedAdAt = 0;
     const killYtAds = () => {
       injectStyle();
       const player = document.getElementById('movie_player');
-      const video = player ? player.querySelector('video.html5-main-video') : document.querySelector('video');
-      const adShowing = player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'));
+      const video = player ? player.querySelector('video.html5-main-video') : null;
+      const adClass = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
+      const adUi = !!(player && player.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-text, .ytp-ad-preview-container, .ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern'));
+      const adShowing = adClass && adUi;
 
       // Auto-click any skip button immediately
       const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-overlay-close-button');
       if (skip) {
         try { skip.click(); } catch (_) {}
+        skippedAdAt = Date.now();
       }
 
       if (adShowing && video) {
         if (wasMutedBeforeAd === null) wasMutedBeforeAd = video.muted;
         video.muted = true;
-        if (Number.isFinite(video.duration) && video.duration > 0.2) {
-          try { video.currentTime = video.duration - 0.05; } catch (_) {}
+        // Only fast-forward short ad clips (< 180s) so we never seek the main video during a src swap.
+        if (Number.isFinite(video.duration) && video.duration > 0.2 && video.duration < 180) {
+          if (video.currentTime < video.duration - 0.1) {
+            try { video.currentTime = video.duration - 0.05; } catch (_) {}
+          }
         }
         try { video.playbackRate = 16; } catch (_) {}
+        skippedAdAt = Date.now();
       } else if (wasMutedBeforeAd !== null && video) {
         video.muted = wasMutedBeforeAd;
         if (video.playbackRate > 4) video.playbackRate = 1;
         wasMutedBeforeAd = null;
+        // Resume main video if skipping the ad left the player paused
+        if (video.paused && !video.ended && Date.now() - skippedAdAt < 3000) {
+          try { video.play(); } catch (_) {}
+        }
       }
 
       // Dismiss anti-adblock modal & resume video if paused by it
@@ -72,19 +84,13 @@
         const dialog = modal.closest('tp-yt-paper-dialog');
         if (dialog) dialog.remove();
         else modal.remove();
-        if (video && video.paused) {
+        if (video && video.paused && !video.ended) {
           try { video.play(); } catch (_) {}
         }
       }
     };
 
-    const obs = new MutationObserver(killYtAds);
-    const startObs = () => {
-      if (document.body) obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-    };
-    if (document.body) startObs();
-    else document.addEventListener('DOMContentLoaded', startObs, { once: true });
-    setInterval(killYtAds, 250);
+    setInterval(killYtAds, 300);
   }
 
   // 4. Anti-popunder & click-hijack guard (blocks streaming-site ad redirects & invisible overlays)
