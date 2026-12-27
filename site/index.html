@@ -1,0 +1,331 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FiB (BouLite) — Native Rust Browser for Windows</title>
+  <meta name="description" content="A 4 MB native Rust browser for Windows. Under 100 MB RAM on YouTube, 3-layer local ad and popunder shields, per-window 0-100% sound control, and an ad-free YouTube playlist music extension." />
+  <link rel="icon" type="image/png" href="logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600&family=Work+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="FiB Browser home">
+        <img src="logo.png" alt="FiB BouLite logo" width="28" height="28" />
+        <span>FiB</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#benchmarks">Memory</a>
+        <a href="#features">Features</a>
+        <a href="#shields">Shields</a>
+        <a href="#install">Install</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="nav-text-link" href="https://github.com/ilyass-bouhida/Fib-browser" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary" href="#install">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="hero-meta">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>Windows 10 / 11 x64 · Native Rust + Win32</span>
+          </div>
+          <h1>A Windows browser built to stay under 100 MB</h1>
+          <p class="hero-lead">
+            FiB pairs a 4 MB Rust and Direct2D interface with continuous memory trimming, a 3-layer local ad and popunder blocker, per-window 0–100% volume control, and a built-in ad-free YouTube music extension.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="#install">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download FiB.exe
+            </a>
+            <a class="btn btn-secondary btn-lg" href="https://github.com/ilyass-bouhida/Fib-browser" target="_blank" rel="noopener">
+              View source on GitHub
+            </a>
+          </div>
+          <div class="hero-specs">
+            <div class="spec-item"><span class="spec-value">4.05 MB</span><span class="spec-label">Single executable</span></div>
+            <div class="spec-item"><span class="spec-value">96.4 MB</span><span class="spec-label">Live YouTube video</span></div>
+            <div class="spec-item"><span class="spec-value">0 APIs</span><span class="spec-label">100% local ad blocker</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="browser-frame" role="region" aria-label="Interactive FiB browser preview">
+            <div class="browser-tabs">
+              <div class="tab-strip">
+                <div class="tab-pill active">YouTube — C Programming</div>
+                <div class="tab-pill">github.com</div>
+              </div>
+              <div class="win-dots mono" aria-hidden="true">— □ ×</div>
+            </div>
+
+            <div class="browser-toolbar">
+              <div class="address-pill">
+                <span>youtube.com/watch?v=87SH2Cn0s9A</span>
+                <span class="mono" style="font-size:11px;color:var(--text-muted)">HTTPS</span>
+              </div>
+              <button class="toolbar-btn is-accent" type="button" data-popover-target="pop-shields" aria-expanded="false" aria-label="Open FiB Shields preview">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <span class="shield-count">28</span>
+              </button>
+              <button class="toolbar-btn is-accent" type="button" data-popover-target="pop-music" aria-expanded="false" aria-label="Open FiB Music extension preview">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </button>
+              <button class="toolbar-btn" type="button" data-popover-target="pop-sound" aria-expanded="false" aria-label="Open Window Volume slider preview">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+              </button>
+            </div>
+
+            <div class="browser-viewport">
+              <div class="video-stage">
+                <div class="video-meta-row">
+                  <div>
+                    <div class="video-title">C Programming Full Course</div>
+                    <div class="video-channel">Bro Code · Normal YouTube UI · Zero ads</div>
+                  </div>
+                  <span class="mono" style="font-size:12px;color:var(--text-muted)">1080p</span>
+                </div>
+                <div class="video-progress" aria-hidden="true"><div class="video-progress-fill"></div></div>
+              </div>
+
+              <div class="telemetry-bar">
+                <div class="telemetry-metrics mono">
+                  <span>RAM <strong>96.4 MB</strong></span>
+                  <span>CPU <strong>0.4%</strong></span>
+                  <span>Window vol <strong id="telemetry-vol">80%</strong></span>
+                </div>
+                <span class="mono">Shields UP</span>
+              </div>
+
+              <div id="pop-shields" class="preview-popover" role="dialog" aria-label="FiB Shields preview">
+                <div class="pop-head"><span>FiB Shields</span><span class="pop-sub">Aggressive</span></div>
+                <div class="pop-stat-row">
+                  <div class="pop-stat"><div class="pop-stat-num">28</div><div class="pop-stat-lbl">Blocked on site</div></div>
+                  <div class="pop-stat"><div class="pop-stat-num">142k+</div><div class="pop-stat-lbl">Local rules</div></div>
+                </div>
+                <ul class="pop-list">
+                  <li>· doubleclick.net</li>
+                  <li>· googlesyndication.com</li>
+                  <li>· yk18962.expressof.com</li>
+                </ul>
+              </div>
+
+              <div id="pop-music" class="preview-popover" role="dialog" aria-label="FiB Music preview">
+                <div class="pop-head"><span>FiB Music</span><span class="pop-sub">Ad-free audio</span></div>
+                <div class="pop-sub">Plays any YouTube playlist in the background via Media Foundation (~10 MB RAM).</div>
+                <ul class="pop-list">
+                  <li style="color:var(--accent)">1. Lofi Coding Mix · 03:42</li>
+                  <li>2. Deep Focus Beats · 04:15</li>
+                  <li>3. Night Drive Synth · 03:58</li>
+                </ul>
+              </div>
+
+              <div id="pop-sound" class="preview-popover" role="dialog" aria-label="Window volume preview">
+                <div class="pop-head"><span>Window volume</span><span id="preview-vol-readout" class="mono pop-sub">80%</span></div>
+                <input id="preview-vol-slider" class="pop-slider" type="range" min="0" max="100" value="80" aria-label="Window volume percentage" />
+                <div class="pop-sub">Independent 0–100% control per FiB window.</div>
+              </div>
+            </div>
+          </div>
+          <div class="preview-hint">Click the Shield, Music, or Speaker icons above to inspect the popovers</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>Measured Task Manager memory across real sites</h2>
+          <p>Every figure below is the total Private Working Set across the full process tree (FiB.exe plus all WebView2 processes), measured with tools/bench-sites.ps1 after 15 seconds on Windows 11.</p>
+        </div>
+
+        <div class="bench-grid">
+          <div class="card">
+            <div class="bench-legend">
+              <span class="legend-item"><span class="legend-swatch swatch-fib"></span>FiB optimized</span>
+              <span class="legend-item"><span class="legend-swatch swatch-base"></span>Before optimization</span>
+            </div>
+            <div class="bench-rows">
+              <div class="bench-row">
+                <div class="bench-row-head"><span class="bench-site">Google</span><span class="bench-nums"><strong>3.8 MB</strong> vs 123.0 MB</span></div>
+                <div class="bar-pair"><div class="bar-track"><div class="bar-fill fib" style="width: 2%"></div></div><div class="bar-track"><div class="bar-fill before" style="width: 28%"></div></div></div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-row-head"><span class="bench-site">GitHub</span><span class="bench-nums"><strong>6.6 MB</strong> vs 208.1 MB</span></div>
+                <div class="bar-pair"><div class="bar-track"><div class="bar-fill fib" style="width: 3%"></div></div><div class="bar-track"><div class="bar-fill before" style="width: 47%"></div></div></div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-row-head"><span class="bench-site">Wikipedia</span><span class="bench-nums"><strong>7.7 MB</strong> vs 182.9 MB</span></div>
+                <div class="bar-pair"><div class="bar-track"><div class="bar-fill fib" style="width: 3.5%"></div></div><div class="bar-track"><div class="bar-fill before" style="width: 42%"></div></div></div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-row-head"><span class="bench-site">Reddit</span><span class="bench-nums"><strong>13.6 MB</strong> vs 221.6 MB</span></div>
+                <div class="bar-pair"><div class="bar-track"><div class="bar-fill fib" style="width: 6%"></div></div><div class="bar-track"><div class="bar-fill before" style="width: 50%"></div></div></div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-row-head"><span class="bench-site">YouTube Home</span><span class="bench-nums"><strong>35.7 MB</strong> vs 439.6 MB</span></div>
+                <div class="bar-pair"><div class="bar-track"><div class="bar-fill fib" style="width: 8%"></div></div><div class="bar-track"><div class="bar-fill before" style="width: 100%"></div></div></div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-row-head"><span class="bench-site">YouTube Live Video Playback</span><span class="bench-nums"><strong>96.4 MB</strong> vs 350+ MB</span></div>
+                <div class="bar-pair"><div class="bar-track"><div class="bar-fill fib" style="width: 22%"></div></div><div class="bar-track"><div class="bar-fill before" style="width: 82%"></div></div></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stat-stack">
+            <div class="stat-card">
+              <span class="stat-card-label">Trim cadence</span>
+              <span class="stat-card-value">1.5 s</span>
+              <span class="stat-card-delta">Continuous gentle working-set sweep with no hard cap on active video</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-card-label">Renderer cap</span>
+              <span class="stat-card-value">2 max</span>
+              <span class="stat-card-delta">Disables BackForwardCache, Prerender2, and spare renderers</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-card-label">YouTube cinematics</span>
+              <span class="stat-card-value">Removed</span>
+              <span class="stat-card-delta">Strips GPU ambient glow canvas and thumbnail hover decoders</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>Built-in tools without browser bloat</h2>
+          <p>Every feature runs natively in Rust with Direct2D and Win32—no heavy Electron shells, no background extension processes, and no external tracking APIs.</p>
+        </div>
+
+        <div class="features-layout">
+          <article id="shields" class="feature-card col-7">
+            <div class="feature-head">
+              <div class="feature-icon-box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+              <h3>FiB Shields Pro — 3-layer local ad &amp; popunder blocker</h3>
+            </div>
+            <p>Blocks ads, trackers, YouTube in-stream ads, and streaming-site redirect popunders locally before they load—with zero third-party API calls.</p>
+            <ul class="feature-list">
+              <li><span class="bullet-dot" aria-hidden="true"></span><span><strong>Network layer:</strong> 5 cached lists (EasyList, EasyPrivacy, Peter Lowe, uBlock Filters &amp; Privacy) + 140+ instant built-in rules returning HTTP 403.</span></li>
+              <li><span class="bullet-dot" aria-hidden="true"></span><span><strong>Popunder guard:</strong> Intercepts rotating disposable ad domains (like yk18962.expressof.com) and click-hijack redirects while whitelisting auth sites.</span></li>
+              <li><span class="bullet-dot" aria-hidden="true"></span><span><strong>Scriptlet layer:</strong> Fast-skips YouTube video ads, dismisses anti-adblock popups, removes transparent overlay traps, and blocks sendBeacon trackers.</span></li>
+            </ul>
+          </article>
+
+          <article class="feature-card col-5">
+            <div class="feature-head">
+              <div class="feature-icon-box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
+              <h3>Ad-free YouTube Music extension</h3>
+            </div>
+            <p>Paste any YouTube playlist link inside the toolbar extension popover to stream direct M4A/AAC audio through Windows Media Foundation.</p>
+            <ul class="feature-list">
+              <li><span class="bullet-dot" aria-hidden="true"></span><span>Zero ads and zero WebView2 tabs (~10 MB RAM).</span></li>
+              <li><span class="bullet-dot" aria-hidden="true"></span><span>Plays in the background while you browse other sites.</span></li>
+              <li><span class="bullet-dot" aria-hidden="true"></span><span>Seek bar, Shuffle, Repeat, 0–100% volume, and clickable track list.</span></li>
+            </ul>
+          </article>
+
+          <article class="feature-card col-6">
+            <div class="feature-head">
+              <div class="feature-icon-box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></div>
+              <h3>Per-window 0–100% sound control</h3>
+            </div>
+            <p>Every FiB window has its own independent speaker control. Left-click for a smooth 0–100% volume slider, scroll the wheel over the icon for 5% steps, or right-click to mute individual tabs.</p>
+          </article>
+
+          <article class="feature-card col-6">
+            <div class="feature-head">
+              <div class="feature-icon-box" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></div>
+              <h3>Instant search history deletion</h3>
+            </div>
+            <p>Hover any suggestion in the address bar and click the <span class="kbd">×</span> button, highlight a row and press <span class="kbd">Delete</span>, or click <strong>Clear all search history</strong> at the bottom of the dropdown.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>Install FiB on Windows</h2>
+          <p>Single portable executable—no installer wizard required. Download from GitHub or build directly from the Rust source.</p>
+        </div>
+
+        <div class="install-grid">
+          <div class="card install-steps">
+            <div>
+              <h3 style="margin:0 0 8px 0;font-family:var(--font-display);font-size:18px;font-weight:500;">1. Get FiB</h3>
+              <p style="margin:0 0 16px 0;font-size:14px;color:var(--text-muted);">Download the portable Windows x64 executable or clone the repository on GitHub.</p>
+              <div style="display:flex;flex-wrap:wrap;gap:12px;">
+                <a class="btn btn-accent btn-lg" href="../dist/FiB.exe" download="FiB.exe">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  Download FiB.exe (4.05 MB)
+                </a>
+                <a class="btn btn-secondary btn-lg" href="https://github.com/ilyass-bouhida/Fib-browser" target="_blank" rel="noopener">GitHub Repository</a>
+              </div>
+            </div>
+
+            <div>
+              <h3 style="margin:0 0 8px 0;font-family:var(--font-display);font-size:15px;font-weight:500;">2. Optional: enable YouTube Music playlists</h3>
+              <p style="margin:0 0 8px 0;font-size:13px;color:var(--text-muted);">Install yt-dlp once so the built-in Music Extension can resolve ad-free playlist audio streams.</p>
+              <div class="cmd-box">
+                <code>winget install yt-dlp.yt-dlp</code>
+                <button class="copy-btn" type="button" data-copy="winget install yt-dlp.yt-dlp">Copy</button>
+              </div>
+            </div>
+
+            <div>
+              <h3 style="margin:0 0 8px 0;font-family:var(--font-display);font-size:15px;font-weight:500;">3. Build from source (Rust + MSVC)</h3>
+              <div class="cmd-box">
+                <code>git clone https://github.com/ilyass-bouhida/Fib-browser.git &amp;&amp; cd Fib-browser &amp;&amp; cargo build --release</code>
+                <button class="copy-btn" type="button" data-copy="git clone https://github.com/ilyass-bouhida/Fib-browser.git && cd Fib-browser && cargo build --release">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 style="margin:0 0 16px 0;font-family:var(--font-display);font-size:18px;font-weight:500;">System specifications</h3>
+            <table class="req-table">
+              <tbody>
+                <tr><th>Platform</th><td>Windows 10 / 11 (x64)</td></tr>
+                <tr><th>Binary size</th><td class="mono">4.05 MB (portable)</td></tr>
+                <tr><th>Language &amp; UI</th><td>Rust, Win32, Direct2D, DirectWrite</td></tr>
+                <tr><th>Web &amp; Media</th><td>Edge WebView2 + Media Foundation</td></tr>
+                <tr><th>Default search</th><td>Google</td></tr>
+                <tr><th>License</th><td>MIT</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>FiB (BouLite) · Built in Rust for Windows · MIT License</span>
+      <div class="footer-links">
+        <a href="https://github.com/ilyass-bouhida/Fib-browser" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/ilyass-bouhida/Fib-browser/blob/main/docs/adblocker-ar.md" target="_blank" rel="noopener">Ad Blocker Docs (AR)</a>
+        <a href="#top">Back to top</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

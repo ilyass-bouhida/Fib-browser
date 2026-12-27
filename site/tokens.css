@@ -1,0 +1,95 @@
+﻿/* ==========================================================================
+   FiB (BouLite) Design System Tokens
+   Three-layer architecture: Primitive -> Semantic -> Component
+   4px spacing grid | Graphite neutral ramp | BouLite Cobalt (#0066FF) accent
+   ========================================================================== */
+
+:root {
+  /* --- Layer 1: Primitive Tokens --- */
+  --neutral-950: #0b0c0e;
+  --neutral-900: #111317;
+  --neutral-850: #16191f;
+  --neutral-800: #1d2129;
+  --neutral-700: #2a303b;
+  --neutral-500: #6b7280;
+  --neutral-400: #9ca3af;
+  --neutral-200: #d1d5db;
+  --neutral-100: #f3f4f6;
+  --neutral-50:  #f9fafb;
+
+  --blue-600: #0052cc;
+  --blue-500: #0066ff;
+  --blue-400: #3b82f6;
+  --green-500: #22c55e;
+  --red-500: #ef4444;
+
+  --font-display: 'Outfit', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-body: 'Work Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+  /* 4px Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  /* Nested Radii */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+
+  /* --- Layer 2: Semantic Tokens --- */
+  --bg-page: var(--neutral-950);
+  --bg-surface: var(--neutral-900);
+  --bg-raised: var(--neutral-850);
+  --bg-elevated: var(--neutral-800);
+
+  --text-primary: var(--neutral-50);
+  --text-secondary: var(--neutral-200);
+  --text-muted: var(--neutral-400);
+
+  --border-hairline: rgba(249, 250, 251, 0.08);
+  --border-strong: rgba(249, 250, 251, 0.14);
+
+  --accent: var(--blue-500);
+  --accent-hover: var(--blue-600);
+  --accent-soft: rgba(0, 102, 255, 0.14);
+  --accent-ink: #ffffff;
+
+  --status-ok: var(--green-500);
+  --status-danger: var(--red-500);
+  --focus-ring: var(--blue-400);
+
+  /* --- Layer 3: Component Tokens --- */
+  --nav-height: 64px;
+  --container-max: 1160px;
+
+  --btn-primary-bg: var(--neutral-50);
+  --btn-primary-bg-hover: var(--neutral-200);
+  --btn-primary-fg: var(--neutral-950);
+
+  --btn-secondary-bg: transparent;
+  --btn-secondary-bg-hover: var(--bg-elevated);
+  --btn-secondary-fg: var(--text-primary);
+  --btn-secondary-border: var(--border-strong);
+
+  --card-bg: var(--bg-surface);
+  --card-border: var(--border-hairline);
+  --card-radius: var(--radius-lg);
+  --card-pad: var(--space-6);
+}
