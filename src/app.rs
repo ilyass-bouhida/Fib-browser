@@ -1330,6 +1330,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             with_app(|app| app.on_media_dl_update());
             LRESULT(0)
         }
+        crate::media_dl::WM_APP_MEDIA_DL_PICKED => {
+            with_app(|app| app.on_media_dl_folder_picked());
+            LRESULT(0)
+        }
         WM_APP_REPAINT => {
             unsafe {
                 let _ = InvalidateRect(Some(hwnd), None, false);

@@ -1,16 +1,21 @@
 //! Built-in FiB Media Downloader Extension controller.
 //!
 //! Coordinates the toolbar Download (`↓`) button, Settings-synced default
-//! folder and "Ask where to save" prompt, background `yt-dlp` worker, live
-//! progress bar, Explorer reveal, and Wi-Fi QR code transfer to phone.
+//! folder and non-blocking async "Ask where to save" folder picker, background
+//! `yt-dlp` worker, live progress bar, Explorer reveal, and Wi-Fi QR transfer.
 
 use std::path::PathBuf;
 
 use super::App;
 use crate::{
-    media_dl::{self, DownloadMode, FinishedItem, PhoneShare, WorkerEvent},
+    media_dl::{self, DownloadMode, FinishedItem, PhoneShare, WM_APP_MEDIA_DL_PICKED, WorkerEvent},
     media_dl_popup::{self, MediaDlCmd, MediaDlSnapshot},
 };
+
+enum PendingPick {
+    SetDefaultDir,
+    StartDownload { url: String, mode: DownloadMode },
+}
 
 pub(super) struct MediaDlUi {
     pub(super) last_url: String,
@@ -21,6 +26,7 @@ pub(super) struct MediaDlUi {
     pub(super) is_error: bool,
     pub(super) finished: Vec<FinishedItem>,
     pub(super) phone_share: Option<PhoneShare>,
+    pending_pick: Option<PendingPick>,
     seq: u64,
 }
 
@@ -35,6 +41,7 @@ impl Default for MediaDlUi {
             is_error: false,
             finished: Vec::new(),
             phone_share: None,
+            pending_pick: None,
             seq: 0,
         }
     }
@@ -116,16 +123,8 @@ impl App {
                 }
                 MediaDlCmd::ChooseFolder => {
                     media_dl_popup::close_if_open();
-                    if let Some(dir) = media_dl::pick_folder(self.hwnd) {
-                        self.media_dl.save_dir = dir.clone();
-                        self.settings.download_dir = dir.to_string_lossy().to_string();
-                        self.save_settings();
-                        crate::download_watch::sync_prefs(&self.settings.download_dir, self.settings.ask_where_to_save);
-                        crate::settings_window::sync(&self.settings);
-                        self.media_dl.status = format!("Default folder set to {}", dir.display());
-                        self.media_dl.is_error = false;
-                    }
-                    self.open_media_dl_popup();
+                    self.media_dl.pending_pick = Some(PendingPick::SetDefaultDir);
+                    media_dl::pick_folder_async(self.hwnd, WM_APP_MEDIA_DL_PICKED);
                 }
                 MediaDlCmd::OpenFolder => media_dl::open_folder(&self.effective_download_dir()),
                 MediaDlCmd::RevealFile(path) => media_dl::reveal_file(&path, &self.effective_download_dir()),
@@ -150,6 +149,35 @@ impl App {
         }
     }
 
+    pub(super) fn on_media_dl_folder_picked(&mut self) {
+        let Some(picked) = media_dl::take_picked_folder() else { return };
+        let Some(pending) = self.media_dl.pending_pick.take() else { return };
+        match (pending, picked) {
+            (PendingPick::SetDefaultDir, Some(dir)) => {
+                self.media_dl.save_dir = dir.clone();
+                self.settings.download_dir = dir.to_string_lossy().to_string();
+                self.save_settings();
+                crate::download_watch::sync_prefs(&self.settings.download_dir, self.settings.ask_where_to_save);
+                crate::settings_window::sync(&self.settings);
+                self.media_dl.status = format!("Default folder set to {}", dir.display());
+                self.media_dl.is_error = false;
+                self.open_media_dl_popup();
+            }
+            (PendingPick::SetDefaultDir, None) => {
+                self.open_media_dl_popup();
+            }
+            (PendingPick::StartDownload { url, mode }, Some(dir)) => {
+                self.media_dl.save_dir = dir.clone();
+                self.launch_media_download(url, mode, dir, true);
+            }
+            (PendingPick::StartDownload { .. }, None) => {
+                self.media_dl.status = "Download cancelled.".to_string();
+                self.media_dl.is_error = false;
+                self.open_media_dl_popup();
+            }
+        }
+    }
+
     fn start_media_download(&mut self, url: String, mode: DownloadMode) {
         if self.media_dl.downloading {
             self.media_dl.status = "A download is already running — wait a moment.".to_string();
@@ -165,24 +193,19 @@ impl App {
             return;
         }
 
-        // If "Ask where to save" is enabled in Settings, let the user choose
-        // the exact destination folder right when clicking Download.
-        let target_dir = if self.settings.ask_where_to_save {
+        if self.settings.ask_where_to_save {
             media_dl_popup::close_if_open();
-            let chosen = media_dl::pick_folder(self.hwnd);
-            if let Some(dir) = chosen {
-                self.media_dl.save_dir = dir.clone();
-                dir
-            } else {
-                self.media_dl.status = "Download cancelled.".to_string();
-                self.media_dl.is_error = false;
-                self.open_media_dl_popup();
-                return;
-            }
-        } else {
-            self.effective_download_dir()
-        };
+            self.media_dl.last_url = url.clone();
+            self.media_dl.pending_pick = Some(PendingPick::StartDownload { url, mode });
+            media_dl::pick_folder_async(self.hwnd, WM_APP_MEDIA_DL_PICKED);
+            return;
+        }
 
+        let dir = self.effective_download_dir();
+        self.launch_media_download(url, mode, dir, false);
+    }
+
+    fn launch_media_download(&mut self, url: String, mode: DownloadMode, target_dir: PathBuf, reopen_popup: bool) {
         self.media_dl.seq = self.media_dl.seq.wrapping_add(1);
         let seq = self.media_dl.seq;
         self.media_dl.last_url = url.clone();
@@ -190,7 +213,7 @@ impl App {
         self.media_dl.percent = 2.0;
         self.media_dl.is_error = false;
         self.media_dl.status = format!("Starting {}…", mode.label());
-        if self.settings.ask_where_to_save {
+        if reopen_popup {
             self.open_media_dl_popup();
         } else {
             self.sync_media_dl_popup();

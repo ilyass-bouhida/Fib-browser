@@ -1711,6 +1711,8 @@ fn version_line() -> String {
 
 /// The updater posts this to Settings when a check asked for here ends.
 const WM_APP_CHECKED: u32 = WM_APP + 0x61;
+/// Posted when the async STA Folder Picker finishes for Settings.
+const WM_APP_DL_FOLDER_PICKED: u32 = WM_APP + 0x63;
 
 /// Posted to the window that owns Settings: restart into the new version
 /// (the button said Update).
@@ -2104,14 +2106,16 @@ fn toggle_ask_download(st: &mut State, flip: bool) -> Outcome {
 }
 
 fn choose_download_dir(st: &mut State) -> Outcome {
-    if let Some(dir) = crate::media_dl::pick_folder(st.hwnd) {
-        st.settings.download_dir = dir.to_string_lossy().to_string();
-        set_text(st.download_dir_note, &format!("Downloads folder: {}", st.settings.download_dir));
-        status(st, &format!("Default downloads folder set to {}", st.settings.download_dir));
-        Outcome::Changed
-    } else {
-        Outcome::Nothing
-    }
+    crate::media_dl::pick_folder_async(st.hwnd, WM_APP_DL_FOLDER_PICKED);
+    Outcome::Nothing
+}
+
+fn on_download_dir_picked(st: &mut State) -> Option<Settings> {
+    let Some(Some(dir)) = crate::media_dl::take_picked_folder() else { return None };
+    st.settings.download_dir = dir.to_string_lossy().to_string();
+    set_text(st.download_dir_note, &format!("Downloads folder: {}", st.settings.download_dir));
+    status(st, &format!("Default downloads folder set to {}", st.settings.download_dir));
+    Some(st.settings.clone())
 }
 
 /// The address bar of tabs on top, like `toggle_split`.
@@ -2586,6 +2590,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         WM_APP_CHECKED => {
             with_state(|st| checked(st));
+            LRESULT(0)
+        }
+        WM_APP_DL_FOLDER_PICKED => {
+            if let Some(settings) = with_state(|st| on_download_dir_picked(st)).flatten() {
+                emit(settings);
+            }
             LRESULT(0)
         }
         WM_DPICHANGED => {

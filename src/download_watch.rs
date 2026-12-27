@@ -104,33 +104,17 @@ pub fn watch(webview: &ICoreWebView2, tab_id: u64) -> Result<()> {
                     web::push(Event::Extension(HostEvent::StoreDownload(tab_id, extension)));
                     return Ok(());
                 }
-                // Apply FiB's download folder / "Ask where to save" setting.
-                let (custom_dir, ask) = current_prefs();
-                let default_path = read_string(|p| args.ResultFilePath(p));
-                let file_name = Path::new(&default_path)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("download")
-                    .to_string();
-                let pref_dir = if !custom_dir.is_empty() {
-                    Some(PathBuf::from(&custom_dir))
-                } else {
-                    Path::new(&default_path).parent().map(Path::to_path_buf)
-                };
-                if ask {
-                    match crate::media_dl::pick_save_file(&file_name, pref_dir.as_deref()) {
-                        Some(chosen) => {
-                            let _ = args.SetResultFilePath(&HSTRING::from(chosen.as_os_str()));
-                        }
-                        None => {
-                            args.SetCancel(true)?;
-                            return Ok(());
-                        }
-                    }
-                } else if !custom_dir.is_empty() {
+                // Apply FiB's custom default download folder (non-blocking).
+                let (custom_dir, _ask) = current_prefs();
+                if !custom_dir.is_empty() {
+                    let default_path = read_string(|p| args.ResultFilePath(p));
+                    let file_name = Path::new(&default_path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("download");
                     let dir = PathBuf::from(&custom_dir);
                     let _ = std::fs::create_dir_all(&dir);
-                    let target = dir.join(&file_name);
+                    let target = dir.join(file_name);
                     let _ = args.SetResultFilePath(&HSTRING::from(target.as_os_str()));
                 }
                 let id = next_id();

@@ -23,17 +23,19 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
-        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+            CoUninitialize,
+        },
         UI::{
             Shell::{
-                FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
-                FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
                 SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::{PostMessageW, WM_APP},
         },
     },
-    core::{HSTRING, w},
+    core::w,
 };
 
 use crate::storage;
@@ -44,6 +46,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const WM_APP_MEDIA_DL_UPDATE: u32 = WM_APP + 170;
 /// Posted by the Media Downloader extension popup to invoke a command.
 pub const WM_APP_MEDIA_DL_CMD: u32 = WM_APP + 171;
+/// Posted when the async STA Folder Picker thread finishes.
+pub const WM_APP_MEDIA_DL_PICKED: u32 = WM_APP + 172;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DownloadMode {
@@ -85,7 +89,12 @@ pub enum WorkerEvent {
 }
 
 static WORKER_EVENTS: Mutex<Vec<(u64, WorkerEvent)>> = Mutex::new(Vec::new());
+static PICKED_FOLDER: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
 static SHARE_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn take_picked_folder() -> Option<Option<PathBuf>> {
+    PICKED_FOLDER.lock().ok().and_then(|mut slot| slot.take())
+}
 
 pub fn drain_worker_events() -> Vec<(u64, WorkerEvent)> {
     WORKER_EVENTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
@@ -131,51 +140,45 @@ pub fn save_save_dir(dir: &Path) {
     let _ = std::fs::write(pref, dir.to_string_lossy().as_bytes());
 }
 
-/// Opens the native Windows Folder Picker so the user can choose any folder on PC
-/// (or a USB-connected phone/drive).
-pub fn pick_folder(owner: HWND) -> Option<PathBuf> {
-    unsafe {
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let opts = dialog.GetOptions().unwrap_or_default();
-        let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-        let _ = dialog.SetTitle(w!("Choose download folder for FiB Media"));
-        dialog.Show(Some(owner)).ok()?;
-        let item = dialog.GetResult().ok()?;
-        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let path_str = raw.to_string().ok();
-        CoTaskMemFree(Some(raw.0 as *const _));
-        let path = PathBuf::from(path_str?);
-        if path.is_dir() {
-            save_save_dir(&path);
-            Some(path)
-        } else {
-            None
+/// Opens the native Windows Folder Picker on a dedicated STA worker thread so
+/// the main UI thread (and `App`'s `RefCell`) NEVER blocks or deadlocks.
+/// Posts `msg` to `notify_hwnd` when the user chooses a folder or cancels.
+pub fn pick_folder_async(notify_hwnd: HWND, msg: u32) {
+    let raw_hwnd = notify_hwnd.0 as isize;
+    let _ = std::thread::Builder::new().name("fib-folder-picker".into()).spawn(move || {
+        let picked = pick_folder_on_sta_thread();
+        if let Ok(mut slot) = PICKED_FOLDER.lock() {
+            *slot = Some(picked);
         }
-    }
+        unsafe {
+            let _ = PostMessageW(Some(HWND(raw_hwnd as *mut _)), msg, WPARAM(0), LPARAM(0));
+        }
+    });
 }
 
-/// Opens the native Windows Save As dialog for normal browser file downloads
-/// when "Ask where to save each file before downloading" is enabled.
-pub fn pick_save_file(default_name: &str, default_dir: Option<&Path>) -> Option<PathBuf> {
+fn pick_folder_on_sta_thread() -> Option<PathBuf> {
     unsafe {
-        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let opts = dialog.GetOptions().unwrap_or_default();
-        let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
-        if !default_name.is_empty() {
-            let _ = dialog.SetFileName(&HSTRING::from(default_name));
-        }
-        if let Some(dir) = default_dir
-            && dir.is_dir()
-            && let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None)
-        {
-            let _ = dialog.SetFolder(&folder);
-        }
-        dialog.Show(None).ok()?;
-        let item = dialog.GetResult().ok()?;
-        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let path_str = raw.to_string().ok();
-        CoTaskMemFree(Some(raw.0 as *const _));
-        Some(PathBuf::from(path_str?))
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = (|| -> Option<PathBuf> {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let opts = dialog.GetOptions().unwrap_or_default();
+            let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            let _ = dialog.SetTitle(w!("Choose download folder for FiB"));
+            dialog.Show(None).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path_str = raw.to_string().ok();
+            CoTaskMemFree(Some(raw.0 as *const _));
+            let path = PathBuf::from(path_str?);
+            if path.is_dir() {
+                save_save_dir(&path);
+                Some(path)
+            } else {
+                None
+            }
+        })();
+        CoUninitialize();
+        result
     }
 }
 
