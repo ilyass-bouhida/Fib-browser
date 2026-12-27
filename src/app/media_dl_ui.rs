@@ -1,18 +1,20 @@
 //! Built-in FiB Media Downloader Extension controller.
 //!
 //! Coordinates the toolbar Download (`↓`) button, Settings-synced default
-//! folder and non-blocking async "Ask where to save" folder picker, background
+//! folder and deadlock-free modal "Ask where to save" folder picker, background
 //! `yt-dlp` worker, live progress bar, Explorer reveal, and Wi-Fi QR transfer.
 
 use std::path::PathBuf;
 
+use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetForegroundWindow};
+
 use super::App;
 use crate::{
-    media_dl::{self, DownloadMode, FinishedItem, PhoneShare, WM_APP_MEDIA_DL_PICKED, WorkerEvent},
+    media_dl::{self, DownloadMode, FinishedItem, PhoneShare, WorkerEvent},
     media_dl_popup::{self, MediaDlCmd, MediaDlSnapshot},
 };
 
-enum PendingPick {
+pub(super) enum PendingPick {
     SetDefaultDir,
     StartDownload { url: String, mode: DownloadMode },
 }
@@ -26,7 +28,6 @@ pub(super) struct MediaDlUi {
     pub(super) is_error: bool,
     pub(super) finished: Vec<FinishedItem>,
     pub(super) phone_share: Option<PhoneShare>,
-    pending_pick: Option<PendingPick>,
     seq: u64,
 }
 
@@ -41,7 +42,6 @@ impl Default for MediaDlUi {
             is_error: false,
             finished: Vec::new(),
             phone_share: None,
-            pending_pick: None,
             seq: 0,
         }
     }
@@ -104,10 +104,17 @@ impl App {
         let _ = media_dl_popup::open(self.hwnd, anchor, self.palette, self.scale, snap);
     }
 
-    pub(super) fn on_media_dl_commands(&mut self) {
+    /// Processes queued commands from `media_dl_popup`. If a Windows Folder Picker
+    /// is needed, returns `Some((owner_hwnd, PendingPick))` so `wnd_proc` can run
+    /// the modal dialog OUTSIDE `with_app(...)` with zero deadlock.
+    pub(super) fn on_media_dl_commands(&mut self) -> Option<(HWND, PendingPick)> {
         for cmd in media_dl_popup::drain_commands() {
             match cmd {
-                MediaDlCmd::Start { url, mode } => self.start_media_download(url, mode),
+                MediaDlCmd::Start { url, mode } => {
+                    if let Some(pick) = self.start_media_download(url, mode) {
+                        return Some((self.hwnd, pick));
+                    }
+                }
                 MediaDlCmd::ToggleAskEveryTime => {
                     self.settings.ask_where_to_save = !self.settings.ask_where_to_save;
                     self.save_settings();
@@ -123,8 +130,7 @@ impl App {
                 }
                 MediaDlCmd::ChooseFolder => {
                     media_dl_popup::close_if_open();
-                    self.media_dl.pending_pick = Some(PendingPick::SetDefaultDir);
-                    media_dl::pick_folder_async(self.hwnd, WM_APP_MEDIA_DL_PICKED);
+                    return Some((self.hwnd, PendingPick::SetDefaultDir));
                 }
                 MediaDlCmd::OpenFolder => media_dl::open_folder(&self.effective_download_dir()),
                 MediaDlCmd::RevealFile(path) => media_dl::reveal_file(&path, &self.effective_download_dir()),
@@ -147,11 +153,13 @@ impl App {
                 }
             }
         }
+        None
     }
 
-    pub(super) fn on_media_dl_folder_picked(&mut self) {
-        let Some(picked) = media_dl::take_picked_folder() else { return };
-        let Some(pending) = self.media_dl.pending_pick.take() else { return };
+    pub(super) fn finish_media_dl_pick(&mut self, pending: PendingPick, picked: Option<PathBuf>) {
+        unsafe {
+            let _ = SetForegroundWindow(self.hwnd);
+        }
         match (pending, picked) {
             (PendingPick::SetDefaultDir, Some(dir)) => {
                 self.media_dl.save_dir = dir.clone();
@@ -178,31 +186,30 @@ impl App {
         }
     }
 
-    fn start_media_download(&mut self, url: String, mode: DownloadMode) {
+    fn start_media_download(&mut self, url: String, mode: DownloadMode) -> Option<PendingPick> {
         if self.media_dl.downloading {
             self.media_dl.status = "A download is already running — wait a moment.".to_string();
             self.media_dl.is_error = false;
             self.sync_media_dl_popup();
-            return;
+            return None;
         }
         let url = url.trim().to_string();
         if url.is_empty() {
             self.media_dl.status = "Paste a YouTube, Instagram, or TikTok link first.".to_string();
             self.media_dl.is_error = true;
             self.sync_media_dl_popup();
-            return;
+            return None;
         }
 
         if self.settings.ask_where_to_save {
             media_dl_popup::close_if_open();
             self.media_dl.last_url = url.clone();
-            self.media_dl.pending_pick = Some(PendingPick::StartDownload { url, mode });
-            media_dl::pick_folder_async(self.hwnd, WM_APP_MEDIA_DL_PICKED);
-            return;
+            return Some(PendingPick::StartDownload { url, mode });
         }
 
         let dir = self.effective_download_dir();
         self.launch_media_download(url, mode, dir, false);
+        None
     }
 
     fn launch_media_download(&mut self, url: String, mode: DownloadMode, target_dir: PathBuf, reopen_popup: bool) {

@@ -23,10 +23,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, WPARAM},
-        System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-            CoUninitialize,
-        },
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
         UI::{
             Shell::{
                 FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
@@ -46,8 +43,6 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const WM_APP_MEDIA_DL_UPDATE: u32 = WM_APP + 170;
 /// Posted by the Media Downloader extension popup to invoke a command.
 pub const WM_APP_MEDIA_DL_CMD: u32 = WM_APP + 171;
-/// Posted when the async STA Folder Picker thread finishes.
-pub const WM_APP_MEDIA_DL_PICKED: u32 = WM_APP + 172;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DownloadMode {
@@ -89,12 +84,7 @@ pub enum WorkerEvent {
 }
 
 static WORKER_EVENTS: Mutex<Vec<(u64, WorkerEvent)>> = Mutex::new(Vec::new());
-static PICKED_FOLDER: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
 static SHARE_GEN: AtomicU64 = AtomicU64::new(0);
-
-pub fn take_picked_folder() -> Option<Option<PathBuf>> {
-    PICKED_FOLDER.lock().ok().and_then(|mut slot| slot.take())
-}
 
 pub fn drain_worker_events() -> Vec<(u64, WorkerEvent)> {
     WORKER_EVENTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
@@ -140,45 +130,27 @@ pub fn save_save_dir(dir: &Path) {
     let _ = std::fs::write(pref, dir.to_string_lossy().as_bytes());
 }
 
-/// Opens the native Windows Folder Picker on a dedicated STA worker thread so
-/// the main UI thread (and `App`'s `RefCell`) NEVER blocks or deadlocks.
-/// Posts `msg` to `notify_hwnd` when the user chooses a folder or cancels.
-pub fn pick_folder_async(notify_hwnd: HWND, msg: u32) {
-    let raw_hwnd = notify_hwnd.0 as isize;
-    let _ = std::thread::Builder::new().name("fib-folder-picker".into()).spawn(move || {
-        let picked = pick_folder_on_sta_thread();
-        if let Ok(mut slot) = PICKED_FOLDER.lock() {
-            *slot = Some(picked);
-        }
-        unsafe {
-            let _ = PostMessageW(Some(HWND(raw_hwnd as *mut _)), msg, WPARAM(0), LPARAM(0));
-        }
-    });
-}
-
-fn pick_folder_on_sta_thread() -> Option<PathBuf> {
+/// Opens the native Windows Folder Picker cleanly on the UI thread with `owner`.
+/// MUST be called OUTSIDE `with_app(...)` / `with_state(...)` so its modal
+/// message loop never re-enters a `RefCell::borrow_mut()`.
+pub fn pick_folder_modal(owner: HWND) -> Option<PathBuf> {
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let result = (|| -> Option<PathBuf> {
-            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-            let opts = dialog.GetOptions().unwrap_or_default();
-            let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-            let _ = dialog.SetTitle(w!("Choose download folder for FiB"));
-            dialog.Show(None).ok()?;
-            let item = dialog.GetResult().ok()?;
-            let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-            let path_str = raw.to_string().ok();
-            CoTaskMemFree(Some(raw.0 as *const _));
-            let path = PathBuf::from(path_str?);
-            if path.is_dir() {
-                save_save_dir(&path);
-                Some(path)
-            } else {
-                None
-            }
-        })();
-        CoUninitialize();
-        result
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        let _ = dialog.SetTitle(w!("Choose download folder for FiB"));
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        let path = PathBuf::from(path_str?);
+        if path.is_dir() {
+            save_save_dir(&path);
+            Some(path)
+        } else {
+            None
+        }
     }
 }
 
@@ -361,6 +333,42 @@ pub fn is_supported_media_url(url: &str) -> bool {
         || lower.contains("tiktok.com/")
 }
 
+fn find_in_winget_packages(exe_name: &str) -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let links = PathBuf::from(&local).join("Microsoft").join("WinGet").join("Links").join(exe_name);
+    if links.is_file() {
+        return Some(links);
+    }
+    let pkgs = PathBuf::from(&local).join("Microsoft").join("WinGet").join("Packages");
+    let entries = std::fs::read_dir(pkgs).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let direct = p.join(exe_name);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        if let Ok(sub) = std::fs::read_dir(&p) {
+            for s in sub.flatten() {
+                let sp = s.path();
+                if sp.is_dir() {
+                    let bin = sp.join("bin").join(exe_name);
+                    if bin.is_file() {
+                        return Some(bin);
+                    }
+                    let flat = sp.join(exe_name);
+                    if flat.is_file() {
+                        return Some(flat);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn yt_dlp_binary() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -370,7 +378,31 @@ fn yt_dlp_binary() -> PathBuf {
             return beside;
         }
     }
+    if let Some(found) = find_in_winget_packages("yt-dlp.exe") {
+        return found;
+    }
     PathBuf::from("yt-dlp")
+}
+
+/// Builds an enriched `PATH` containing WinGet's `yt-dlp`, `ffmpeg`, and `deno`
+/// directories so downloads work even when FiB is launched from Explorer or an
+/// older terminal session.
+fn enriched_path() -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for tool in ["ffmpeg.exe", "deno.exe", "yt-dlp.exe"] {
+        if let Some(p) = find_in_winget_packages(tool)
+            && let Some(parent) = p.parent()
+            && !dirs.iter().any(|d| d == parent)
+        {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    let existing = std::env::var("PATH").unwrap_or_default();
+    if dirs.is_empty() {
+        return existing;
+    }
+    let prefix: Vec<String> = dirs.into_iter().map(|d| d.to_string_lossy().to_string()).collect();
+    format!("{};{existing}", prefix.join(";"))
 }
 
 /// Spawns a background download using local `yt-dlp` (+ `ffmpeg` for MP3/merge)
@@ -443,6 +475,7 @@ fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode, dir: 
 
     let mut child = match Command::new(yt_dlp_binary())
         .args(&args)
+        .env("PATH", enriched_path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)

@@ -1323,15 +1323,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             LRESULT(0)
         }
         crate::media_dl::WM_APP_MEDIA_DL_CMD => {
-            with_app(|app| app.on_media_dl_commands());
+            let pick = with_app(|app| app.on_media_dl_commands()).flatten();
+            if let Some((owner, pending)) = pick {
+                // Run the modal Windows Folder Picker OUTSIDE `with_app` so its
+                // nested Win32 message loop never re-enters `App`'s `RefCell`.
+                let chosen = crate::media_dl::pick_folder_modal(owner);
+                with_app(|app| app.finish_media_dl_pick(pending, chosen));
+            }
             LRESULT(0)
         }
         crate::media_dl::WM_APP_MEDIA_DL_UPDATE => {
             with_app(|app| app.on_media_dl_update());
-            LRESULT(0)
-        }
-        crate::media_dl::WM_APP_MEDIA_DL_PICKED => {
-            with_app(|app| app.on_media_dl_folder_picked());
             LRESULT(0)
         }
         WM_APP_REPAINT => {
