@@ -262,11 +262,18 @@ impl App {
     }
 
     fn run_settle_trim(&mut self) {
+        static TICK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let tick = TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let playing_audio = self.tabs.active_tab().is_some_and(|tab| {
             matches!(&tab.live, super::Live::Ready(web) if web.is_playing_audio())
         });
-        if !playing_audio
-            && let Some(tab) = self.tabs.active_tab()
+        if playing_audio {
+            // While a video is actively playing, trim gently every ~6s instead of
+            // every 1.5s so media decoding never stutters while RAM stays < 100 MB.
+            if !tick.is_multiple_of(4) {
+                return;
+            }
+        } else if let Some(tab) = self.tabs.active_tab()
             && let super::Live::Ready(web) = &tab.live
         {
             web.purge_caches();

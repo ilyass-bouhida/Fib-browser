@@ -251,7 +251,76 @@
   ensureCss();
   document.addEventListener("DOMContentLoaded", ensureCss, { once: true });
 
-  // --- 6. Safe SSAI fallback (only triggers if a server-stitched ad bypasses JSON pruning) ---
+  // --- 6. Unsolicited-Pause Guard (blocks YouTube auto-pause / anti-adblock pause without user touch) ---
+  let lastUserGesture = 0;
+  const markGesture = () => { lastUserGesture = Date.now(); };
+  ["pointerdown", "mousedown", "click", "keydown", "touchstart"].forEach((ev) => {
+    window.addEventListener(ev, markGesture, { capture: true, passive: true });
+  });
+
+  const isMainYtVideo = (el) => {
+    if (!el || el.tagName !== "VIDEO") return false;
+    return !!(el.closest && el.closest("#movie_player, #shorts-player"));
+  };
+
+  // Track videos that have genuinely been playing
+  document.addEventListener("playing", (e) => {
+    const v = e.target;
+    if (isMainYtVideo(v)) {
+      v.__fibWasPlaying = true;
+      v.__fibUserPaused = false;
+    }
+  }, true);
+
+  // Guard HTMLMediaElement.prototype.pause against unsolicited programmatic pauses
+  try {
+    const origPause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function () {
+      try {
+        if (
+          isMainYtVideo(this) &&
+          this.__fibWasPlaying &&
+          !this.__fibUserPaused &&
+          !this.ended &&
+          this.readyState >= 2 &&
+          Date.now() - lastUserGesture > 1500
+        ) {
+          // Unsolicited pause (no click/key in last 1.5s): ignore so video keeps playing
+          return;
+        }
+        if (isMainYtVideo(this) && Date.now() - lastUserGesture <= 1500) {
+          this.__fibUserPaused = true;
+        }
+      } catch (_) {}
+      return origPause.apply(this, arguments);
+    };
+  } catch (_) {}
+
+  // Safety net: if a native/internal pause event still fires without user touch, resume immediately
+  document.addEventListener("pause", (e) => {
+    const v = e.target;
+    if (
+      isMainYtVideo(v) &&
+      v.__fibWasPlaying &&
+      !v.__fibUserPaused &&
+      !v.ended &&
+      v.readyState >= 2 &&
+      Date.now() - lastUserGesture > 1500
+    ) {
+      setTimeout(() => {
+        if (v.paused && !v.ended && !v.__fibUserPaused && Date.now() - lastUserGesture > 1500) {
+          try { v.play(); } catch (_) {}
+        }
+      }, 60);
+    }
+  }, true);
+
+  // Keep YouTube's inactivity timestamp fresh so "Video paused. Continue watching?" never triggers
+  setInterval(() => {
+    try { window._lact = Date.now(); } catch (_) {}
+  }, 30000);
+
+  // --- 7. Safe SSAI fallback (only triggers if a server-stitched ad bypasses JSON pruning) ---
   let wasMutedBeforeAd = null;
   let skippedAdAt = 0;
 
