@@ -42,6 +42,7 @@ pub struct MediaDlSnapshot {
     pub current_tab_url: String,
     pub last_url: String,
     pub save_dir: String,
+    pub ask_every_time: bool,
     pub downloading: bool,
     pub percent: f32,
     pub status: String,
@@ -54,6 +55,7 @@ pub struct MediaDlSnapshot {
 pub enum MediaDlCmd {
     Start { url: String, mode: DownloadMode },
     ChooseFolder,
+    ToggleAskEveryTime,
     OpenFolder,
     RevealFile(String),
     ShareToPhone(String),
@@ -64,6 +66,7 @@ static SHARED_SNAP: Mutex<MediaDlSnapshot> = Mutex::new(MediaDlSnapshot {
     current_tab_url: String::new(),
     last_url: String::new(),
     save_dir: String::new(),
+    ask_every_time: true,
     downloading: false,
     percent: 0.0,
     status: String::new(),
@@ -140,6 +143,7 @@ struct PopupState {
 }
 
 struct LayoutRects {
+    ask_btn: RectF,
     choose_btn: RectF,
     folder_btn: RectF,
     back_btn: RectF,
@@ -159,11 +163,17 @@ impl PopupState {
         let s = self.scale;
         let pad = 14.0 * s;
 
-        let folder_btn = RectF::new(w - pad - 54.0 * s, pad - 2.0 * s, w - pad, pad + 20.0 * s);
+        let folder_btn = RectF::new(w - pad - 48.0 * s, pad - 2.0 * s, w - pad, pad + 20.0 * s);
         let choose_btn = RectF::new(
-            folder_btn.left - 5.0 * s - 64.0 * s,
+            folder_btn.left - 4.0 * s - 56.0 * s,
             pad - 2.0 * s,
-            folder_btn.left - 5.0 * s,
+            folder_btn.left - 4.0 * s,
+            pad + 20.0 * s,
+        );
+        let ask_btn = RectF::new(
+            choose_btn.left - 4.0 * s - 56.0 * s,
+            pad - 2.0 * s,
+            choose_btn.left - 4.0 * s,
             pad + 20.0 * s,
         );
         let back_btn = RectF::new(w - pad - 60.0 * s, pad - 2.0 * s, w - pad, pad + 20.0 * s);
@@ -204,6 +214,7 @@ impl PopupState {
         let row_h = 38.0 * s;
 
         LayoutRects {
+            ask_btn,
             choose_btn,
             folder_btn,
             back_btn,
@@ -361,7 +372,9 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     return LRESULT(0);
                 }
 
-                if contains(r.choose_btn, x, y) {
+                if contains(r.ask_btn, x, y) {
+                    send_cmd(st.owner, MediaDlCmd::ToggleAskEveryTime);
+                } else if contains(r.choose_btn, x, y) {
                     send_cmd(st.owner, MediaDlCmd::ChooseFolder);
                 } else if contains(r.folder_btn, x, y) {
                     send_cmd(st.owner, MediaDlCmd::OpenFolder);
@@ -529,24 +542,39 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
 
                     // --- Main Downloader View ---
                     g.text(
-                        "FiB Media Downloader",
-                        RectF::new(pad, pad - 2.0 * s, r.choose_btn.left - 8.0 * s, pad + 20.0 * s),
+                        "FiB Downloader",
+                        RectF::new(pad, pad - 2.0 * s, r.ask_btn.left - 6.0 * s, pad + 20.0 * s),
                         Font::new(12.5 * s, 600, Align::Leading),
                         pal.ink,
                     );
 
-                    // Choose... & Folder buttons
+                    // Ask ON/OFF, Choose..., & Folder buttons
+                    let ask_bg = if snap.ask_every_time { pal.accent } else { pal.field };
+                    let ask_fg: Color = if snap.ask_every_time { white } else { pal.ink.into() };
+                    g.round(r.ask_btn, 5.0 * s, ask_bg);
+                    if !snap.ask_every_time {
+                        g.outline(r.ask_btn, 5.0 * s, 1.0, pal.line);
+                    }
+                    g.text(
+                        if snap.ask_every_time { "Ask: ON" } else { "Ask: OFF" },
+                        r.ask_btn,
+                        Font::new(10.0 * s, 600, Align::Center),
+                        ask_fg,
+                    );
+
                     g.round(r.choose_btn, 5.0 * s, pal.field);
                     g.outline(r.choose_btn, 5.0 * s, 1.0, pal.line);
-                    g.text("Choose…", r.choose_btn, Font::new(10.5 * s, 500, Align::Center), pal.ink);
+                    g.text("Choose…", r.choose_btn, Font::new(10.0 * s, 500, Align::Center), pal.ink);
 
                     g.round(r.folder_btn, 5.0 * s, pal.field);
                     g.outline(r.folder_btn, 5.0 * s, 1.0, pal.line);
-                    g.text("Folder", r.folder_btn, Font::new(10.5 * s, 500, Align::Center), pal.ink);
+                    g.text("Folder", r.folder_btn, Font::new(10.0 * s, 500, Align::Center), pal.ink);
 
                     // Current save path line
                     let dir_rect = RectF::new(pad, pad + 22.0 * s, w - pad, pad + 38.0 * s);
-                    let dir_label = if snap.save_dir.is_empty() {
+                    let dir_label = if snap.ask_every_time {
+                        "Ask where to save on every download (or turn Ask OFF / change in Settings)".to_string()
+                    } else if snap.save_dir.is_empty() {
                         "Save to: Downloads\\FiB Media".to_string()
                     } else {
                         format!("Save to: {}", snap.save_dir)

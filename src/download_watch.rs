@@ -5,11 +5,13 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
-use windows::core::{Interface, PWSTR, Result};
+use windows::core::{HSTRING, Interface, PWSTR, Result};
 
 use crate::{
     downloads::{Download, State},
@@ -20,6 +22,20 @@ use crate::{
 /// Progress is reported at most this often: the panel doesn't need more and
 /// the queue stays short on a fast connection.
 const PROGRESS_EVERY: Duration = Duration::from_millis(400);
+
+static DOWNLOAD_PREFS: Mutex<(String, bool)> = Mutex::new((String::new(), true));
+
+/// Keeps WebView2's `DownloadStarting` handler in sync with `Settings`.
+pub fn sync_prefs(dir: &str, ask_where_to_save: bool) {
+    if let Ok(mut p) = DOWNLOAD_PREFS.lock() {
+        p.0 = dir.trim().to_string();
+        p.1 = ask_where_to_save;
+    }
+}
+
+fn current_prefs() -> (String, bool) {
+    DOWNLOAD_PREFS.lock().map(|p| p.clone()).unwrap_or_else(|_| (String::new(), true))
+}
 
 thread_local! {
     /// Operations still running, so a download can be cancelled from the panel.
@@ -87,6 +103,35 @@ pub fn watch(webview: &ICoreWebView2, tab_id: u64) -> Result<()> {
                     args.SetCancel(true)?;
                     web::push(Event::Extension(HostEvent::StoreDownload(tab_id, extension)));
                     return Ok(());
+                }
+                // Apply FiB's download folder / "Ask where to save" setting.
+                let (custom_dir, ask) = current_prefs();
+                let default_path = read_string(|p| args.ResultFilePath(p));
+                let file_name = Path::new(&default_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("download")
+                    .to_string();
+                let pref_dir = if !custom_dir.is_empty() {
+                    Some(PathBuf::from(&custom_dir))
+                } else {
+                    Path::new(&default_path).parent().map(Path::to_path_buf)
+                };
+                if ask {
+                    match crate::media_dl::pick_save_file(&file_name, pref_dir.as_deref()) {
+                        Some(chosen) => {
+                            let _ = args.SetResultFilePath(&HSTRING::from(chosen.as_os_str()));
+                        }
+                        None => {
+                            args.SetCancel(true)?;
+                            return Ok(());
+                        }
+                    }
+                } else if !custom_dir.is_empty() {
+                    let dir = PathBuf::from(&custom_dir);
+                    let _ = std::fs::create_dir_all(&dir);
+                    let target = dir.join(&file_name);
+                    let _ = args.SetResultFilePath(&HSTRING::from(target.as_os_str()));
                 }
                 let id = next_id();
                 let started = unix_now();

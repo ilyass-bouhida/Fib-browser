@@ -26,13 +26,14 @@ use windows::{
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
         UI::{
             Shell::{
-                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+                FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+                FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
                 SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::{PostMessageW, WM_APP},
         },
     },
-    core::w,
+    core::{HSTRING, w},
 };
 
 use crate::storage;
@@ -150,6 +151,31 @@ pub fn pick_folder(owner: HWND) -> Option<PathBuf> {
         } else {
             None
         }
+    }
+}
+
+/// Opens the native Windows Save As dialog for normal browser file downloads
+/// when "Ask where to save each file before downloading" is enabled.
+pub fn pick_save_file(default_name: &str, default_dir: Option<&Path>) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+        if !default_name.is_empty() {
+            let _ = dialog.SetFileName(&HSTRING::from(default_name));
+        }
+        if let Some(dir) = default_dir
+            && dir.is_dir()
+            && let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None)
+        {
+            let _ = dialog.SetFolder(&folder);
+        }
+        dialog.Show(None).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        Some(PathBuf::from(path_str?))
     }
 }
 

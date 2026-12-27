@@ -530,6 +530,7 @@ pub fn run() -> windows::core::Result<()> {
     });
     shield::set_disabled(&settings.shield_disabled);
     shield::set_cosmetic(settings.block_trackers);
+    crate::download_watch::sync_prefs(&settings.download_dir, settings.ask_where_to_save);
 
     crate::diag::trace(|| "startup: settings and session read".to_string());
     let launch = crate::window_launch::take_startup();

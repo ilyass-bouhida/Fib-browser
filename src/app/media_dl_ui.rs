@@ -1,8 +1,8 @@
 //! Built-in FiB Media Downloader Extension controller.
 //!
-//! Coordinates the toolbar Download (`↓`) button, custom PC folder picker,
-//! background `yt-dlp` worker, live progress bar, Explorer reveal, and Wi-Fi
-//! QR code transfer to phone.
+//! Coordinates the toolbar Download (`↓`) button, Settings-synced default
+//! folder and "Ask where to save" prompt, background `yt-dlp` worker, live
+//! progress bar, Explorer reveal, and Wi-Fi QR code transfer to phone.
 
 use std::path::PathBuf;
 
@@ -41,6 +41,23 @@ impl Default for MediaDlUi {
 }
 
 impl App {
+    pub(super) fn effective_download_dir(&self) -> PathBuf {
+        let s = self.settings.download_dir.trim();
+        if !s.is_empty() {
+            PathBuf::from(s)
+        } else {
+            self.media_dl.save_dir.clone()
+        }
+    }
+
+    pub(super) fn sync_media_dl_from_settings(&mut self) {
+        let s = self.settings.download_dir.trim();
+        if !s.is_empty() {
+            self.media_dl.save_dir = PathBuf::from(s);
+        }
+        self.sync_media_dl_popup();
+    }
+
     pub(super) fn media_dl_tooltip(&self) -> String {
         if self.media_dl.downloading {
             format!("FiB Downloader — {:.0}%", self.media_dl.percent)
@@ -59,7 +76,8 @@ impl App {
         MediaDlSnapshot {
             current_tab_url,
             last_url: self.media_dl.last_url.clone(),
-            save_dir: self.media_dl.save_dir.to_string_lossy().to_string(),
+            save_dir: self.effective_download_dir().to_string_lossy().to_string(),
+            ask_every_time: self.settings.ask_where_to_save,
             downloading: self.media_dl.downloading,
             percent: self.media_dl.percent,
             status: self.media_dl.status.clone(),
@@ -83,17 +101,34 @@ impl App {
         for cmd in media_dl_popup::drain_commands() {
             match cmd {
                 MediaDlCmd::Start { url, mode } => self.start_media_download(url, mode),
+                MediaDlCmd::ToggleAskEveryTime => {
+                    self.settings.ask_where_to_save = !self.settings.ask_where_to_save;
+                    self.save_settings();
+                    crate::download_watch::sync_prefs(&self.settings.download_dir, self.settings.ask_where_to_save);
+                    crate::settings_window::sync(&self.settings);
+                    self.media_dl.status = if self.settings.ask_where_to_save {
+                        "Ask where to save: ON (you pick the folder on each download)".to_string()
+                    } else {
+                        format!("Ask where to save: OFF (saves to {})", self.effective_download_dir().display())
+                    };
+                    self.media_dl.is_error = false;
+                    self.sync_media_dl_popup();
+                }
                 MediaDlCmd::ChooseFolder => {
                     media_dl_popup::close_if_open();
                     if let Some(dir) = media_dl::pick_folder(self.hwnd) {
-                        self.media_dl.save_dir = dir;
-                        self.media_dl.status = format!("Save folder set to {}", self.media_dl.save_dir.display());
+                        self.media_dl.save_dir = dir.clone();
+                        self.settings.download_dir = dir.to_string_lossy().to_string();
+                        self.save_settings();
+                        crate::download_watch::sync_prefs(&self.settings.download_dir, self.settings.ask_where_to_save);
+                        crate::settings_window::sync(&self.settings);
+                        self.media_dl.status = format!("Default folder set to {}", dir.display());
                         self.media_dl.is_error = false;
                     }
                     self.open_media_dl_popup();
                 }
-                MediaDlCmd::OpenFolder => media_dl::open_folder(&self.media_dl.save_dir),
-                MediaDlCmd::RevealFile(path) => media_dl::reveal_file(&path, &self.media_dl.save_dir),
+                MediaDlCmd::OpenFolder => media_dl::open_folder(&self.effective_download_dir()),
+                MediaDlCmd::RevealFile(path) => media_dl::reveal_file(&path, &self.effective_download_dir()),
                 MediaDlCmd::ShareToPhone(path) => match media_dl::start_phone_share(&path) {
                     Ok(share) => {
                         self.media_dl.phone_share = Some(share);
@@ -129,6 +164,25 @@ impl App {
             self.sync_media_dl_popup();
             return;
         }
+
+        // If "Ask where to save" is enabled in Settings, let the user choose
+        // the exact destination folder right when clicking Download.
+        let target_dir = if self.settings.ask_where_to_save {
+            media_dl_popup::close_if_open();
+            let chosen = media_dl::pick_folder(self.hwnd);
+            if let Some(dir) = chosen {
+                self.media_dl.save_dir = dir.clone();
+                dir
+            } else {
+                self.media_dl.status = "Download cancelled.".to_string();
+                self.media_dl.is_error = false;
+                self.open_media_dl_popup();
+                return;
+            }
+        } else {
+            self.effective_download_dir()
+        };
+
         self.media_dl.seq = self.media_dl.seq.wrapping_add(1);
         let seq = self.media_dl.seq;
         self.media_dl.last_url = url.clone();
@@ -136,9 +190,13 @@ impl App {
         self.media_dl.percent = 2.0;
         self.media_dl.is_error = false;
         self.media_dl.status = format!("Starting {}…", mode.label());
-        self.sync_media_dl_popup();
+        if self.settings.ask_where_to_save {
+            self.open_media_dl_popup();
+        } else {
+            self.sync_media_dl_popup();
+        }
         self.invalidate();
-        media_dl::spawn_download(self.hwnd, seq, url, mode, self.media_dl.save_dir.clone());
+        media_dl::spawn_download(self.hwnd, seq, url, mode, target_dir);
     }
 
     pub(super) fn on_media_dl_update(&mut self) {

@@ -93,6 +93,10 @@ const ID_BOOKMARKS_BAR: i32 = 141;
 const ID_BOOKMARKS_BAR_LABEL: i32 = 142;
 const ID_ADDRESS_BAR: i32 = 192;
 const ID_ADDRESS_BAR_LABEL: i32 = 193;
+const ID_ASK_DOWNLOAD: i32 = 194;
+const ID_ASK_DOWNLOAD_LABEL: i32 = 195;
+const ID_DOWNLOAD_DIR_NOTE: i32 = 196;
+const ID_DOWNLOAD_DIR_BTN: i32 = 197;
 const ID_NOTIFY_NOTE: i32 = 143;
 const ID_NOTIFY_FORGET: i32 = 144;
 const ID_PROFILES_LIST: i32 = 145;
@@ -211,6 +215,8 @@ struct State {
     load_all: HWND,
     bookmarks_bar: HWND,
     address_bar: HWND,
+    ask_download: HWND,
+    download_dir_note: HWND,
     awake_list: HWND,
     awake_edit: HWND,
     key_search: HWND,
@@ -983,6 +989,9 @@ fn controls() -> Vec<Spec> {
     s.edit(ID_SEARCH, (x, 348, w, 32));
     s.note("Open links from other apps in Nea.", (x, 405, w - 188 - 12, 22), -1, 0);
     s.button("Make Nea the default…", ID_DEFAULT_BROWSER, (x + w - 188, 400, 188, 30));
+    s.check(ID_ASK_DOWNLOAD, ID_ASK_DOWNLOAD_LABEL, "Ask where to save each video / file before downloading", x, 444, w);
+    s.note("", (x, 483, w - 156 - 12, 22), ID_DOWNLOAD_DIR_NOTE, SS_ENDELLIPSIS);
+    s.button("Choose folder…", ID_DOWNLOAD_DIR_BTN, (x + w - 156, 478, 156, 30));
 
     // Memory: when tabs sleep, and the sites that never do.
     s.page = Some(1);
@@ -1365,6 +1374,8 @@ impl Build {
                         load_all: self.item(ID_LOAD_ALL),
                         bookmarks_bar: self.item(ID_BOOKMARKS_BAR),
                         address_bar: self.item(ID_ADDRESS_BAR),
+                        ask_download: self.item(ID_ASK_DOWNLOAD),
+                        download_dir_note: self.item(ID_DOWNLOAD_DIR_NOTE),
                         awake_list: self.item(ID_AWAKE_LIST),
                         awake_edit: self.item(ID_AWAKE_EDIT),
                         key_search: self.item(ID_KEY_SEARCH),
@@ -1515,6 +1526,14 @@ fn fill_fields(st: &mut State) {
         SendMessageW(st.bookmarks_bar, BM_SETCHECK, Some(WPARAM(bar as usize)), None);
         let address = if st.settings.show_address_bar { BST_CHECKED.0 } else { 0 };
         SendMessageW(st.address_bar, BM_SETCHECK, Some(WPARAM(address as usize)), None);
+        let ask_dl = if st.settings.ask_where_to_save { BST_CHECKED.0 } else { 0 };
+        SendMessageW(st.ask_download, BM_SETCHECK, Some(WPARAM(ask_dl as usize)), None);
+        let dl_label = if st.settings.download_dir.trim().is_empty() {
+            format!("Downloads folder: {}", crate::media_dl::default_media_dir().display())
+        } else {
+            format!("Downloads folder: {}", st.settings.download_dir)
+        };
+        set_text(st.download_dir_note, &dl_label);
         let load_all = if st.settings.load_all_at_start { BST_CHECKED.0 } else { 0 };
         SendMessageW(st.load_all, BM_SETCHECK, Some(WPARAM(load_all as usize)), None);
     }
@@ -2063,6 +2082,38 @@ fn toggle_load_all(st: &mut State, flip: bool) -> Outcome {
     Outcome::Changed
 }
 
+fn toggle_ask_download(st: &mut State, flip: bool) -> Outcome {
+    unsafe {
+        if flip {
+            let checked = SendMessageW(st.ask_download, BM_GETCHECK, None, None).0 as u32 == BST_CHECKED.0;
+            let next = if checked { 0 } else { BST_CHECKED.0 };
+            SendMessageW(st.ask_download, BM_SETCHECK, Some(WPARAM(next as usize)), None);
+        }
+        st.settings.ask_where_to_save =
+            SendMessageW(st.ask_download, BM_GETCHECK, None, None).0 as u32 == BST_CHECKED.0;
+    }
+    status(
+        st,
+        if st.settings.ask_where_to_save {
+            "FiB will ask where to save each video or file when you click Download."
+        } else {
+            "Downloads will save automatically to your default folder."
+        },
+    );
+    Outcome::Changed
+}
+
+fn choose_download_dir(st: &mut State) -> Outcome {
+    if let Some(dir) = crate::media_dl::pick_folder(st.hwnd) {
+        st.settings.download_dir = dir.to_string_lossy().to_string();
+        set_text(st.download_dir_note, &format!("Downloads folder: {}", st.settings.download_dir));
+        status(st, &format!("Default downloads folder set to {}", st.settings.download_dir));
+        Outcome::Changed
+    } else {
+        Outcome::Nothing
+    }
+}
+
 /// The address bar of tabs on top, like `toggle_split`.
 fn toggle_address_bar(st: &mut State, flip: bool) -> Outcome {
     unsafe {
@@ -2253,6 +2304,9 @@ fn on_command(st: &mut State, id: i32, code: u32) -> Outcome {
         (ID_BOOKMARKS_BAR, BN_CLICKED_CODE) => toggle_bookmarks_bar(st, false),
         (ID_ADDRESS_BAR, BN_CLICKED_CODE) => toggle_address_bar(st, false),
         (ID_ADDRESS_BAR_LABEL, STN_CLICKED) => toggle_address_bar(st, true),
+        (ID_ASK_DOWNLOAD, BN_CLICKED_CODE) => toggle_ask_download(st, false),
+        (ID_ASK_DOWNLOAD_LABEL, STN_CLICKED) => toggle_ask_download(st, true),
+        (ID_DOWNLOAD_DIR_BTN, BN_CLICKED_CODE) => choose_download_dir(st),
         (ID_BOOKMARKS_BAR_LABEL, STN_CLICKED) => toggle_bookmarks_bar(st, true),
         (ID_AWAKE_ADD, BN_CLICKED_CODE) => add_awake(st),
         (ID_AWAKE_REMOVE, BN_CLICKED_CODE) => remove_awake(st),

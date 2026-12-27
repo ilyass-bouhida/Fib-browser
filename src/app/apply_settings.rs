@@ -74,6 +74,8 @@ impl App {
                 }
             }
         }
+        crate::download_watch::sync_prefs(&self.settings.download_dir, self.settings.ask_where_to_save);
+        self.sync_media_dl_from_settings();
         crate::updater::configure(&self.settings);
         crate::journal::set_enabled(self.settings.usage_log);
         if bench_changed {

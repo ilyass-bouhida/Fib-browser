@@ -101,6 +101,11 @@ pub struct Settings {
     /// Hosts (`normalize_host`) and the zoom of their pages, when not 100 %.
     /// Kept after a restart, as in Chrome.
     pub site_zoom: BTreeMap<String, f64>,
+    /// Default download folder for both browser downloads and FiB Media Downloader.
+    /// Empty means `%USERPROFILE%\Downloads\FiB Media` (media) / Windows Downloads.
+    pub download_dir: String,
+    /// When true, FiB asks where to save each video or file when clicking Download.
+    pub ask_where_to_save: bool,
 }
 
 impl Default for Settings {
@@ -132,6 +137,8 @@ impl Default for Settings {
             passwords_never: BTreeSet::new(),
             notifications: BTreeMap::new(),
             site_zoom: BTreeMap::new(),
+            download_dir: String::new(),
+            ask_where_to_save: true,
         }
     }
 }
