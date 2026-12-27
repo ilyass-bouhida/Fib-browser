@@ -80,6 +80,12 @@
 ||google.com/ads/
 ||youtube.com/pagead/
 ||youtube.com/api/stats/ads
+||youtube.com/ptracking
+||youtube.com/get_midroll_info
+||googleads.g.doubleclick.net^
+||static.doubleclick.net^
+||ad.doubleclick.net^
+||pagead2.googlesyndication.com^
 /pagead/js/adsbygoogle.js
 /gtag/js?
 /prebid.js

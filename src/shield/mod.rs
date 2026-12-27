@@ -46,6 +46,7 @@ use filters::{Filters, Kind};
 const COOKIE_HIDE: &str = include_str!("../../assets/cookie-hide.js");
 const COOKIE_BOOT: &str = include_str!("../../assets/cookie-boot.js");
 const SHIELD_PRO: &str = include_str!("../../assets/shield-pro.js");
+const YOUTUBE_SHIELD: &str = include_str!("../../assets/youtube-shield.js");
 
 static INCOMING: Mutex<Option<Filters>> = Mutex::new(None);
 static HAS_INCOMING: AtomicBool = AtomicBool::new(false);
@@ -265,6 +266,38 @@ fn boot_script() -> String {
     inject::fill(COOKIE_BOOT, &[("PATH", cookie_path()), ("HIDE", COOKIE_HIDE)])
 }
 
+/// Local-only path for `youtube-shield.js` to check whether Shield & Aggressive
+/// mode are enabled for the current host at `document_start`.
+fn shield_state_path() -> &'static str {
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let base = cookie_path().trim_end_matches("/cookies.json");
+        format!("{base}/shield-state.json")
+    })
+}
+
+fn is_shield_state_request(url: &str) -> bool {
+    let Some((at, host)) = filters::host_of(url) else { return false };
+    url[at + host.len()..].split_once('/').is_some_and(|(_, rest)| {
+        let path = &shield_state_path()[1..];
+        rest.strip_prefix(path).is_some_and(|tail| tail.is_empty() || tail.starts_with('?'))
+    })
+}
+
+fn youtube_shield_script() -> String {
+    inject::fill(YOUTUBE_SHIELD, &[("STATE_PATH", shield_state_path())])
+}
+
+/// YouTube ad/telemetry endpoints that should receive a clean empty `200 OK`
+/// instead of `403 Blocked` so YouTube's anti-adblock never detects a failed request.
+fn is_stealth_yt_ad_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("youtube.com/pagead/")
+        || lower.contains("youtube.com/api/stats/ads")
+        || lower.contains("youtube.com/ptracking")
+        || lower.contains("youtube.com/get_midroll_info")
+}
+
 /// The per-site exceptions, from settings.
 pub fn set_disabled(hosts: &BTreeSet<String>) {
     DISABLED.with(|d| *d.borrow_mut() = hosts.iter().cloned().collect());
@@ -413,16 +446,15 @@ pub fn attach(webview: &ICoreWebView2) -> Result<()> {
         webview.add_ContentLoading(
             &ContentLoadingEventHandler::create(Box::new(move |sender, _| {
                 let Some(sender) = sender else { return Ok(()) };
-                if asked.get() {
-                    return Ok(());
-                }
                 let mut source = PWSTR::null();
                 sender.Source(&mut source)?;
                 let src = take_pwstr(source);
                 if is_on(&src) && is_aggressive() {
                     inject::execute_without_gesture(&sender, SHIELD_PRO);
                 }
-                if let Some(script) = cookie_script(&src) {
+                if !asked.get()
+                    && let Some(script) = cookie_script(&src)
+                {
                     inject::execute_without_gesture(&sender, &script);
                 }
                 Ok(())
@@ -431,6 +463,8 @@ pub fn attach(webview: &ICoreWebView2) -> Result<()> {
         )?;
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(boot_script()), &handler)?;
+        let yt_handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+        webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(youtube_shield_script()), &yt_handler)?;
         webview.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let _doing = crate::diag::doing(&"filter:request", 0);
@@ -440,6 +474,20 @@ pub fn attach(webview: &ICoreWebView2) -> Result<()> {
                 let uri = take_pwstr(uri);
                 let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                 args.ResourceContext(&mut context)?;
+                if is_shield_state_request(&uri) {
+                    let on = is_on(&uri);
+                    let aggressive = is_aggressive();
+                    let json = format!("{{\"on\":{on},\"aggressive\":{aggressive}}}");
+                    let response = env.CreateWebResourceResponse(
+                        &SHCreateMemStream(Some(json.as_bytes()))
+                            .ok_or_else(|| windows::core::Error::from(E_POINTER))?,
+                        200,
+                        w!("OK"),
+                        w!("Content-Type: application/json\r\nCache-Control: no-store"),
+                    )?;
+                    args.SetResponse(&response)?;
+                    return Ok(());
+                }
                 if is_cookie_request(&uri) {
                     served.set(true);
                     let response = match cookie_selectors(&uri) {
@@ -462,7 +510,16 @@ pub fn attach(webview: &ICoreWebView2) -> Result<()> {
                     record_blocked(&current_page, &uri);
                     #[cfg(debug_assertions)]
                     eprintln!("shield: blocked {uri}");
-                    let response = env.CreateWebResourceResponse(None::<&IStream>, 403, w!("Blocked"), w!(""))?;
+                    let response = if is_stealth_yt_ad_url(&uri) {
+                        env.CreateWebResourceResponse(
+                            None::<&IStream>,
+                            200,
+                            w!("OK"),
+                            w!("Content-Type: text/plain\r\nCache-Control: no-store"),
+                        )?
+                    } else {
+                        env.CreateWebResourceResponse(None::<&IStream>, 403, w!("Blocked"), w!(""))?
+                    };
                     args.SetResponse(&response)?;
                 }
                 Ok(())

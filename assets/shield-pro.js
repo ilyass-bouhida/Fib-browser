@@ -38,8 +38,8 @@
     }
   } catch (_) {}
 
-  // 3. YouTube in-stream ad neutralizer & anti-adblock bypass
-  if (isYt) {
+  // 3. YouTube in-stream ad neutralizer & anti-adblock bypass (skip if youtube-shield.js is already active)
+  if (isYt && !window.__fibYtShield) {
     let wasMutedBeforeAd = null;
     let skippedAdAt = 0;
     const killYtAds = () => {
