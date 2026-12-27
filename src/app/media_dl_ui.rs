@@ -1,24 +1,43 @@
 //! Built-in FiB Media Downloader Extension controller.
 //!
-//! Coordinates the toolbar Download (`↓`) button, background `yt-dlp` worker,
-//! live progress bar, and Explorer reveal for YouTube Music (MP3), YouTube
-//! Video (MP4), Instagram Reels, and watermark-free TikTok downloads.
+//! Coordinates the toolbar Download (`↓`) button, custom PC folder picker,
+//! background `yt-dlp` worker, live progress bar, Explorer reveal, and Wi-Fi
+//! QR code transfer to phone.
+
+use std::path::PathBuf;
 
 use super::App;
 use crate::{
-    media_dl::{self, DownloadMode, FinishedItem, WorkerEvent},
+    media_dl::{self, DownloadMode, FinishedItem, PhoneShare, WorkerEvent},
     media_dl_popup::{self, MediaDlCmd, MediaDlSnapshot},
 };
 
-#[derive(Default)]
 pub(super) struct MediaDlUi {
     pub(super) last_url: String,
+    pub(super) save_dir: PathBuf,
     pub(super) downloading: bool,
     pub(super) percent: f32,
     pub(super) status: String,
     pub(super) is_error: bool,
     pub(super) finished: Vec<FinishedItem>,
+    pub(super) phone_share: Option<PhoneShare>,
     seq: u64,
+}
+
+impl Default for MediaDlUi {
+    fn default() -> Self {
+        Self {
+            last_url: String::new(),
+            save_dir: media_dl::load_save_dir(),
+            downloading: false,
+            percent: 0.0,
+            status: String::new(),
+            is_error: false,
+            finished: Vec::new(),
+            phone_share: None,
+            seq: 0,
+        }
+    }
 }
 
 impl App {
@@ -26,7 +45,7 @@ impl App {
         if self.media_dl.downloading {
             format!("FiB Downloader — {:.0}%", self.media_dl.percent)
         } else {
-            "FiB Media Downloader — YouTube MP3/MP4, Instagram Reels & TikTok (No Watermark)".to_string()
+            "FiB Media Downloader — YouTube MP3/MP4, IG Reels, TikTok (PC or Phone)".to_string()
         }
     }
 
@@ -40,11 +59,13 @@ impl App {
         MediaDlSnapshot {
             current_tab_url,
             last_url: self.media_dl.last_url.clone(),
+            save_dir: self.media_dl.save_dir.to_string_lossy().to_string(),
             downloading: self.media_dl.downloading,
             percent: self.media_dl.percent,
             status: self.media_dl.status.clone(),
             is_error: self.media_dl.is_error,
             finished: self.media_dl.finished.clone(),
+            phone_share: self.media_dl.phone_share.clone(),
         }
     }
 
@@ -62,8 +83,34 @@ impl App {
         for cmd in media_dl_popup::drain_commands() {
             match cmd {
                 MediaDlCmd::Start { url, mode } => self.start_media_download(url, mode),
-                MediaDlCmd::OpenFolder => media_dl::open_folder(),
-                MediaDlCmd::RevealFile(path) => media_dl::reveal_file(&path),
+                MediaDlCmd::ChooseFolder => {
+                    media_dl_popup::close_if_open();
+                    if let Some(dir) = media_dl::pick_folder(self.hwnd) {
+                        self.media_dl.save_dir = dir;
+                        self.media_dl.status = format!("Save folder set to {}", self.media_dl.save_dir.display());
+                        self.media_dl.is_error = false;
+                    }
+                    self.open_media_dl_popup();
+                }
+                MediaDlCmd::OpenFolder => media_dl::open_folder(&self.media_dl.save_dir),
+                MediaDlCmd::RevealFile(path) => media_dl::reveal_file(&path, &self.media_dl.save_dir),
+                MediaDlCmd::ShareToPhone(path) => match media_dl::start_phone_share(&path) {
+                    Ok(share) => {
+                        self.media_dl.phone_share = Some(share);
+                        self.media_dl.is_error = false;
+                        self.sync_media_dl_popup();
+                    }
+                    Err(e) => {
+                        self.media_dl.status = e;
+                        self.media_dl.is_error = true;
+                        self.sync_media_dl_popup();
+                    }
+                },
+                MediaDlCmd::ClosePhoneShare => {
+                    media_dl::stop_phone_share();
+                    self.media_dl.phone_share = None;
+                    self.sync_media_dl_popup();
+                }
             }
         }
     }
@@ -91,7 +138,7 @@ impl App {
         self.media_dl.status = format!("Starting {}…", mode.label());
         self.sync_media_dl_popup();
         self.invalidate();
-        media_dl::spawn_download(self.hwnd, seq, url, mode);
+        media_dl::spawn_download(self.hwnd, seq, url, mode, self.media_dl.save_dir.clone());
     }
 
     pub(super) fn on_media_dl_update(&mut self) {
@@ -110,7 +157,7 @@ impl App {
                     self.media_dl.downloading = false;
                     self.media_dl.percent = 100.0;
                     self.media_dl.is_error = false;
-                    self.media_dl.status = format!("Saved: {}", item.name);
+                    self.media_dl.status = format!("Saved: {} — click Phone for QR!", item.name);
                     self.media_dl.finished.insert(0, item);
                     if self.media_dl.finished.len() > 25 {
                         self.media_dl.finished.truncate(25);

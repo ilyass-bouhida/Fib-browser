@@ -2,21 +2,40 @@
 //!
 //! Downloads YouTube Music (MP3), YouTube Videos (MP4 HD), Instagram Reels,
 //! and TikTok Reels (watermark-free) in the background using local `yt-dlp`
-//! and `ffmpeg`, saving to `%USERPROFILE%\Downloads\FiB Media` with 0 extra
-//! browser processes.
+//! and `ffmpeg`, with:
+//! - Custom PC folder picker (native Windows `IFileOpenDialog`, persisted)
+//! - Instant Wi-Fi Phone Transfer (local HTTP file server + QR code)
 
 use std::{
-    io::{BufRead, BufReader},
+    fs::File,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream, UdpSocket},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{PostMessageW, WM_APP},
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+        UI::{
+            Shell::{
+                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+                SIGDN_FILESYSPATH,
+            },
+            WindowsAndMessaging::{PostMessageW, WM_APP},
+        },
+    },
+    core::w,
 };
+
+use crate::storage;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -50,6 +69,14 @@ pub struct FinishedItem {
 }
 
 #[derive(Clone, Debug)]
+pub struct PhoneShare {
+    pub file_name: String,
+    pub url: String,
+    pub qr_size: usize,
+    pub qr_dark: Vec<bool>,
+}
+
+#[derive(Clone, Debug)]
 pub enum WorkerEvent {
     Progress { percent: f32, status: String },
     Done { item: FinishedItem },
@@ -57,6 +84,7 @@ pub enum WorkerEvent {
 }
 
 static WORKER_EVENTS: Mutex<Vec<(u64, WorkerEvent)>> = Mutex::new(Vec::new());
+static SHARE_GEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn drain_worker_events() -> Vec<(u64, WorkerEvent)> {
     WORKER_EVENTS.lock().map(|mut q| q.drain(..).collect()).unwrap_or_default()
@@ -71,7 +99,7 @@ fn push_event(owner_raw: isize, seq: u64, ev: WorkerEvent) {
     }
 }
 
-pub fn media_dir() -> PathBuf {
+pub fn default_media_dir() -> PathBuf {
     let base = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -80,18 +108,202 @@ pub fn media_dir() -> PathBuf {
     dir
 }
 
-pub fn open_folder() {
-    let dir = media_dir();
+fn dir_pref_path() -> PathBuf {
+    storage::shared_data_dir().join("media_dl_dir.txt")
+}
+
+pub fn load_save_dir() -> PathBuf {
+    if let Ok(text) = std::fs::read_to_string(dir_pref_path()) {
+        let p = PathBuf::from(text.trim());
+        if !text.trim().is_empty() && (p.is_dir() || std::fs::create_dir_all(&p).is_ok()) {
+            return p;
+        }
+    }
+    default_media_dir()
+}
+
+pub fn save_save_dir(dir: &Path) {
+    let pref = dir_pref_path();
+    if let Some(parent) = pref.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(pref, dir.to_string_lossy().as_bytes());
+}
+
+/// Opens the native Windows Folder Picker so the user can choose any folder on PC
+/// (or a USB-connected phone/drive).
+pub fn pick_folder(owner: HWND) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().unwrap_or_default();
+        let _ = dialog.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        let _ = dialog.SetTitle(w!("Choose download folder for FiB Media"));
+        dialog.Show(Some(owner)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        let path = PathBuf::from(path_str?);
+        if path.is_dir() {
+            save_save_dir(&path);
+            Some(path)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn open_folder(dir: &Path) {
+    let _ = std::fs::create_dir_all(dir);
     let _ = Command::new("explorer.exe").arg(dir).spawn();
 }
 
-pub fn reveal_file(path: &str) {
+pub fn reveal_file(path: &str, fallback_dir: &Path) {
     let p = Path::new(path);
     if p.exists() {
         let _ = Command::new("explorer.exe").arg(format!("/select,{}", p.display())).spawn();
     } else {
-        open_folder();
+        open_folder(fallback_dir);
     }
+}
+
+/// Stops any active Wi-Fi phone transfer server.
+pub fn stop_phone_share() {
+    SHARE_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Starts a lightweight local Wi-Fi HTTP file server for `file_path` and returns
+/// a scannable QR code + URL so the user can download it straight to their phone.
+pub fn start_phone_share(file_path: &str) -> Result<PhoneShare, String> {
+    let p = PathBuf::from(file_path);
+    if !p.is_file() {
+        return Err("File no longer exists on disk.".into());
+    }
+    let file_name = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("media.mp4")
+        .to_string();
+
+    let lan_ip = local_lan_ip().ok_or_else(|| "Could not detect Wi-Fi / LAN IP address.".to_string())?;
+    let listener = TcpListener::bind("0.0.0.0:0").map_err(|e| format!("Failed to start Wi-Fi share: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let _ = listener.set_nonblocking(true);
+
+    let share_id = SHARE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0u128, |d| d.as_nanos());
+    let token = format!("{:08x}", ((nanos as u64) ^ (share_id.wrapping_mul(0x9E37_79B9_7F4A_7C15))) as u32);
+    let url = format!("http://{lan_ip}:{port}/{token}");
+
+    let qr = qrcode::QrCode::new(url.as_bytes()).map_err(|e| format!("QR error: {e}"))?;
+    let qr_size = qr.width();
+    let qr_dark: Vec<bool> = qr
+        .to_colors()
+        .into_iter()
+        .map(|c| matches!(c, qrcode::Color::Dark))
+        .collect();
+
+    let serve_path = p.clone();
+    let serve_name = file_name.clone();
+    let serve_token = format!("/{token}");
+    let _ = std::thread::Builder::new().name("fib-phone-share".into()).spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(600);
+        while SHARE_GEN.load(Ordering::SeqCst) == share_id && Instant::now() < deadline {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let sp = serve_path.clone();
+                    let sn = serve_name.clone();
+                    let st = serve_token.clone();
+                    let _ = std::thread::spawn(move || handle_http_download(stream, &sp, &sn, &st));
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(PhoneShare { file_name, url, qr_size, qr_dark })
+}
+
+fn local_lan_ip() -> Option<String> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    let ip = sock.local_addr().ok()?.ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        return None;
+    }
+    Some(ip.to_string())
+}
+
+fn handle_http_download(mut stream: TcpStream, file_path: &Path, file_name: &str, expected_path: &str) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
+
+    let mut req_buf = [0u8; 2048];
+    let n = match stream.read(&mut req_buf) {
+        Ok(n) if n > 0 => n,
+        _ => return,
+    };
+    let req = String::from_utf8_lossy(&req_buf[..n]);
+    let first_line = req.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("");
+    if (method != "GET" && method != "HEAD") || !path.starts_with(expected_path) {
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+
+    let mut file = match File::open(file_path) {
+        Ok(f) => f,
+        Err(_) => {
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let lower = file_name.to_ascii_lowercase();
+    let mime = if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else {
+        "application/octet-stream"
+    };
+    let safe_name: String = file_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' })
+        .collect();
+
+    let header = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: {mime}\r\n\
+         Content-Disposition: attachment; filename=\"{safe_name}\"\r\n\
+         Content-Length: {len}\r\n\
+         Cache-Control: no-store\r\n\
+         Connection: close\r\n\r\n"
+    );
+    if stream.write_all(header.as_bytes()).is_err() || method == "HEAD" {
+        return;
+    }
+
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(read) => {
+                if stream.write_all(&buf[..read]).is_err() {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = stream.flush();
 }
 
 pub fn detect_platform(url: &str) -> &'static str {
@@ -132,15 +344,16 @@ fn yt_dlp_binary() -> PathBuf {
     PathBuf::from("yt-dlp")
 }
 
-/// Spawns a background download using local `yt-dlp` (+ `ffmpeg` for MP3/merge).
-pub fn spawn_download(owner: HWND, seq: u64, url: String, mode: DownloadMode) {
+/// Spawns a background download using local `yt-dlp` (+ `ffmpeg` for MP3/merge)
+/// into the user's chosen `save_dir`.
+pub fn spawn_download(owner: HWND, seq: u64, url: String, mode: DownloadMode, save_dir: PathBuf) {
     let owner_raw = owner.0 as isize;
     let _ = std::thread::Builder::new().name("fib-media-dl".into()).spawn(move || {
-        run_download(owner_raw, seq, &url, mode);
+        run_download(owner_raw, seq, &url, mode, &save_dir);
     });
 }
 
-fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode) {
+fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode, dir: &Path) {
     let url = url.trim();
     if url.is_empty() || (!url.starts_with("http://") && !url.starts_with("https://")) {
         push_event(
@@ -151,7 +364,7 @@ fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode) {
         return;
     }
 
-    let dir = media_dir();
+    let _ = std::fs::create_dir_all(dir);
     let template = dir.join("%(title).80s.%(ext)s").to_string_lossy().to_string();
     let platform = detect_platform(url);
     push_event(
@@ -189,8 +402,6 @@ fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode) {
             ]);
         }
         DownloadMode::ReelNoWatermark => {
-            // yt-dlp's TikTok extractor fetches the clean watermark-free stream
-            // by default; Instagram Reels download as clean MP4 with audio.
             args.extend([
                 "-f".into(),
                 "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b".into(),
@@ -224,7 +435,6 @@ fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode) {
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    // Drain stderr on a helper thread so pipes never deadlock and we capture error messages.
     let err_handle = std::thread::spawn(move || {
         let mut last_err = String::new();
         if let Some(err) = stderr {
@@ -239,7 +449,6 @@ fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode) {
     });
 
     let mut last_dest = String::new();
-    let mut last_pct: f32 = 3.0;
 
     if let Some(out) = stdout {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
@@ -248,7 +457,6 @@ fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode) {
                 last_dest = dest;
             }
             if let Some(pct) = parse_percent(trimmed) {
-                last_pct = pct;
                 push_event(
                     owner_raw,
                     seq,
@@ -281,14 +489,13 @@ fn run_download(owner_raw: isize, seq: u64, url: &str, mode: DownloadMode) {
             let final_path = if !last_dest.is_empty() {
                 last_dest
             } else {
-                newest_file_in(&dir).unwrap_or_else(|| dir.to_string_lossy().to_string())
+                newest_file_in(dir).unwrap_or_else(|| dir.to_string_lossy().to_string())
             };
             let name = Path::new(&final_path)
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("Downloaded file")
                 .to_string();
-            let _ = last_pct;
             push_event(
                 owner_raw,
                 seq,

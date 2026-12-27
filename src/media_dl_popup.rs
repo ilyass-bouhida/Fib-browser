@@ -1,10 +1,11 @@
 //! Built-in FiB Media Downloader Extension popover (`WS_POPUP` + Direct2D).
 //!
-//! Opens below the toolbar's Download (`↓`) icon like a native browser
-//! extension. Auto-fills the current tab's URL (or lets you paste any YouTube,
-//! Instagram Reel, or TikTok link), lets you choose Music (MP3), Video (MP4),
-//! or Reel / TikTok (No Watermark), shows live progress, and lists finished
-//! files with one-click Reveal in Explorer.
+//! Supports:
+//! - Choosing any save folder on PC (or USB-connected phone) via Windows Folder Picker
+//! - Downloading YouTube Music (MP3), YouTube Video (MP4 HD), Instagram Reels,
+//!   and TikTok Reels (No Watermark)
+//! - Instant Wi-Fi Phone Transfer: click "Phone" on any downloaded file to
+//!   render a scannable QR code that downloads the file straight to your phone!
 
 use std::sync::{Mutex, Once};
 
@@ -28,40 +29,47 @@ use windows::{
 use crate::{
     design::Palette,
     gfx::{Align, Color, Font, RectF, Surface},
-    media_dl::{self, DownloadMode, FinishedItem, WM_APP_MEDIA_DL_CMD},
+    media_dl::{self, DownloadMode, FinishedItem, PhoneShare, WM_APP_MEDIA_DL_CMD},
 };
 
 const POPUP_CLASS: PCWSTR = w!("FiBMediaDownloaderPopup");
-const POPUP_W_DIP: f32 = 368.0;
-const POPUP_H_DIP: f32 = 432.0;
+const POPUP_W_DIP: f32 = 382.0;
+const POPUP_H_DIP: f32 = 468.0;
 const TIMER_REFRESH: usize = 0x444C;
 
 #[derive(Clone, Debug, Default)]
 pub struct MediaDlSnapshot {
     pub current_tab_url: String,
     pub last_url: String,
+    pub save_dir: String,
     pub downloading: bool,
     pub percent: f32,
     pub status: String,
     pub is_error: bool,
     pub finished: Vec<FinishedItem>,
+    pub phone_share: Option<PhoneShare>,
 }
 
 #[derive(Clone, Debug)]
 pub enum MediaDlCmd {
     Start { url: String, mode: DownloadMode },
+    ChooseFolder,
     OpenFolder,
     RevealFile(String),
+    ShareToPhone(String),
+    ClosePhoneShare,
 }
 
 static SHARED_SNAP: Mutex<MediaDlSnapshot> = Mutex::new(MediaDlSnapshot {
     current_tab_url: String::new(),
     last_url: String::new(),
+    save_dir: String::new(),
     downloading: false,
     percent: 0.0,
     status: String::new(),
     is_error: false,
     finished: Vec::new(),
+    phone_share: None,
 });
 static CMD_QUEUE: Mutex<Vec<MediaDlCmd>> = Mutex::new(Vec::new());
 static ACTIVE_POPUP: Mutex<isize> = Mutex::new(0);
@@ -132,7 +140,9 @@ struct PopupState {
 }
 
 struct LayoutRects {
+    choose_btn: RectF,
     folder_btn: RectF,
+    back_btn: RectF,
     input: RectF,
     paste_btn: RectF,
     tab_btn: RectF,
@@ -149,9 +159,17 @@ impl PopupState {
         let s = self.scale;
         let pad = 14.0 * s;
 
-        let folder_btn = RectF::new(w - pad - 58.0 * s, pad - 2.0 * s, w - pad, pad + 20.0 * s);
+        let folder_btn = RectF::new(w - pad - 54.0 * s, pad - 2.0 * s, w - pad, pad + 20.0 * s);
+        let choose_btn = RectF::new(
+            folder_btn.left - 5.0 * s - 64.0 * s,
+            pad - 2.0 * s,
+            folder_btn.left - 5.0 * s,
+            pad + 20.0 * s,
+        );
+        let back_btn = RectF::new(w - pad - 60.0 * s, pad - 2.0 * s, w - pad, pad + 20.0 * s);
 
-        let row1_top = pad + 28.0 * s;
+        // Save-to path sits cleanly between header and URL input
+        let row1_top = pad + 44.0 * s;
         let row1_h = 30.0 * s;
         let tab_w = 42.0 * s;
         let paste_w = 50.0 * s;
@@ -183,10 +201,12 @@ impl PopupState {
         // Recent downloads list
         let list_top = progress_bar.bottom + 36.0 * s;
         let list = RectF::new(pad, list_top, w - pad, (h - pad).max(list_top + 40.0 * s));
-        let row_h = 36.0 * s;
+        let row_h = 38.0 * s;
 
         LayoutRects {
+            choose_btn,
             folder_btn,
+            back_btn,
             input,
             paste_btn,
             tab_btn,
@@ -328,8 +348,22 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     let _ = GetClientRect(hwnd, &mut rc);
                 }
                 let r = st.rects(rc.right as f32, rc.bottom as f32);
+                let s = st.scale;
+                let in_qr = SHARED_SNAP.lock().is_ok_and(|g| g.phone_share.is_some());
 
-                if contains(r.folder_btn, x, y) {
+                if in_qr {
+                    if contains(r.back_btn, x, y) {
+                        send_cmd(st.owner, MediaDlCmd::ClosePhoneShare);
+                    }
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    return LRESULT(0);
+                }
+
+                if contains(r.choose_btn, x, y) {
+                    send_cmd(st.owner, MediaDlCmd::ChooseFolder);
+                } else if contains(r.folder_btn, x, y) {
                     send_cmd(st.owner, MediaDlCmd::OpenFolder);
                 } else if contains(r.input, x, y) {
                     st.input_focused = true;
@@ -364,7 +398,18 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         && let Ok(snap) = SHARED_SNAP.lock()
                         && let Some(item) = snap.finished.get(idx as usize)
                     {
-                        send_cmd(st.owner, MediaDlCmd::RevealFile(item.path.clone()));
+                        let top = r.list.top + idx as f32 * r.row_h - st.scroll;
+                        let bottom = top + r.row_h;
+                        let row_right = r.list.right - 4.0 * s;
+                        let open_left = row_right - 46.0 * s;
+                        let phone_right = open_left - 5.0 * s;
+                        let phone_left = phone_right - 52.0 * s;
+                        let phone_rect = RectF::new(phone_left, top, phone_right, bottom);
+                        if contains(phone_rect, x, y) {
+                            send_cmd(st.owner, MediaDlCmd::ShareToPhone(item.path.clone()));
+                        } else {
+                            send_cmd(st.owner, MediaDlCmd::RevealFile(item.path.clone()));
+                        }
                     }
                 } else {
                     st.input_focused = false;
@@ -415,6 +460,7 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 let scroll = st.scroll;
                 let muted_col = Color::from(pal.ink).with_alpha(0.60);
                 let white = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+                let black = Color { r: 0.05, g: 0.05, b: 0.06, a: 1.0 };
                 let err_col = Color { r: 0.90, g: 0.28, b: 0.28, a: 1.0 };
 
                 st.surface.paint(hdc, rc, |g| {
@@ -422,18 +468,90 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     g.fill(full, pal.chrome);
                     g.outline(full.inset(0.5, 0.5), 10.0 * s, 1.0, pal.line);
 
-                    // Header
+                    // --- Phone QR Code Transfer View ---
+                    if let Some(share) = &snap.phone_share {
+                        g.text(
+                            "Send to Phone (Wi-Fi)",
+                            RectF::new(pad, pad - 2.0 * s, r.back_btn.left - 8.0 * s, pad + 20.0 * s),
+                            Font::new(13.0 * s, 600, Align::Leading),
+                            pal.ink,
+                        );
+                        g.round(r.back_btn, 5.0 * s, pal.field);
+                        g.outline(r.back_btn, 5.0 * s, 1.0, pal.line);
+                        g.text("Back", r.back_btn, Font::new(11.0 * s, 500, Align::Center), pal.ink);
+
+                        // Scannable QR card (white background + crisp black modules)
+                        let card_size = 248.0 * s;
+                        let card_left = (w - card_size) * 0.5;
+                        let card_top = pad + 42.0 * s;
+                        let card = RectF::new(card_left, card_top, card_left + card_size, card_top + card_size);
+                        g.round(card, 12.0 * s, white);
+                        g.outline(card, 12.0 * s, 1.0, pal.line);
+
+                        if share.qr_size > 0 {
+                            let quiet = 16.0 * s;
+                            let avail = card_size - quiet * 2.0;
+                            let cell = (avail / share.qr_size as f32).floor().max(1.0);
+                            let total = cell * share.qr_size as f32;
+                            let ox = card_left + (card_size - total) * 0.5;
+                            let oy = card_top + (card_size - total) * 0.5;
+                            for row in 0..share.qr_size {
+                                for col in 0..share.qr_size {
+                                    if share.qr_dark.get(row * share.qr_size + col).copied().unwrap_or(false) {
+                                        let rx = ox + col as f32 * cell;
+                                        let ry = oy + row as f32 * cell;
+                                        g.fill(RectF::new(rx, ry, rx + cell, ry + cell), black);
+                                    }
+                                }
+                            }
+                        }
+
+                        // Filename + URL + Hint
+                        let fn_top = card.bottom + 14.0 * s;
+                        g.text(
+                            &share.file_name,
+                            RectF::new(pad, fn_top, w - pad, fn_top + 20.0 * s),
+                            Font::new(12.0 * s, 600, Align::Center),
+                            pal.ink,
+                        );
+                        g.text(
+                            "Point your phone camera at the QR code (same Wi-Fi)",
+                            RectF::new(pad, fn_top + 22.0 * s, w - pad, fn_top + 40.0 * s),
+                            Font::new(11.0 * s, 400, Align::Center),
+                            muted_col,
+                        );
+                        let url_box = RectF::new(pad, fn_top + 46.0 * s, w - pad, fn_top + 74.0 * s);
+                        g.round(url_box, 6.0 * s, pal.field);
+                        g.outline(url_box, 6.0 * s, 1.0, pal.line);
+                        g.text(&share.url, url_box, Font::new(11.0 * s, 500, Align::Center), pal.accent);
+                        return;
+                    }
+
+                    // --- Main Downloader View ---
                     g.text(
                         "FiB Media Downloader",
-                        RectF::new(pad, pad - 2.0 * s, r.folder_btn.left - 8.0 * s, pad + 20.0 * s),
+                        RectF::new(pad, pad - 2.0 * s, r.choose_btn.left - 8.0 * s, pad + 20.0 * s),
                         Font::new(12.5 * s, 600, Align::Leading),
                         pal.ink,
                     );
 
-                    // Folder button
+                    // Choose... & Folder buttons
+                    g.round(r.choose_btn, 5.0 * s, pal.field);
+                    g.outline(r.choose_btn, 5.0 * s, 1.0, pal.line);
+                    g.text("Choose…", r.choose_btn, Font::new(10.5 * s, 500, Align::Center), pal.ink);
+
                     g.round(r.folder_btn, 5.0 * s, pal.field);
                     g.outline(r.folder_btn, 5.0 * s, 1.0, pal.line);
-                    g.text("Folder", r.folder_btn, Font::new(11.0 * s, 500, Align::Center), pal.ink);
+                    g.text("Folder", r.folder_btn, Font::new(10.5 * s, 500, Align::Center), pal.ink);
+
+                    // Current save path line
+                    let dir_rect = RectF::new(pad, pad + 22.0 * s, w - pad, pad + 38.0 * s);
+                    let dir_label = if snap.save_dir.is_empty() {
+                        "Save to: Downloads\\FiB Media".to_string()
+                    } else {
+                        format!("Save to: {}", snap.save_dir)
+                    };
+                    g.text(&dir_label, dir_rect, Font::new(10.0 * s, 400, Align::Leading), muted_col);
 
                     // URL input box
                     g.round(r.input, 6.0 * s, pal.field);
@@ -469,7 +587,7 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     };
                     g.text(&plat_label, plat_rect, Font::new(10.5 * s, 400, Align::Leading), muted_col);
 
-                    // Action buttons (Music MP3, Video MP4, Reel/TikTok No Watermark)
+                    // Action buttons
                     let draw_action = |rect: RectF, label: &str, primary: bool| {
                         let bg = if snap.downloading {
                             pal.field
@@ -517,7 +635,7 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         r.progress_bar.bottom + 22.0 * s,
                     );
                     let status_text = if snap.status.is_empty() {
-                        "Ready — saves to Downloads\\FiB Media".to_string()
+                        "Ready — click Choose… for PC folder or Phone for QR transfer".to_string()
                     } else {
                         snap.status.clone()
                     };
@@ -528,12 +646,12 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                     } else {
                         muted_col
                     };
-                    g.text(&status_text, status_rect, Font::new(11.0 * s, 400, Align::Leading), status_color);
+                    g.text(&status_text, status_rect, Font::new(10.5 * s, 400, Align::Leading), status_color);
 
                     // Section header for recent downloads
                     let sec_rect = RectF::new(pad, r.list.top - 16.0 * s, w - pad, r.list.top - 2.0 * s);
                     g.text(
-                        "Recent downloads (click to open in Explorer)",
+                        "Recent downloads — Phone (Wi-Fi QR) or Open on PC",
                         sec_rect,
                         Font::new(10.0 * s, 400, Align::Leading),
                         muted_col,
@@ -563,15 +681,25 @@ unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                             if i % 2 == 1 {
                                 g.round(row, 4.0 * s, Color::from(pal.ink).with_alpha(0.05));
                             }
-                            let open_badge = RectF::new(row.right - 46.0 * s, row.top + 5.0 * s, row.right - 6.0 * s, row.bottom - 5.0 * s);
+                            let open_badge = RectF::new(row.right - 44.0 * s, row.top + 6.0 * s, row.right - 4.0 * s, row.bottom - 6.0 * s);
+                            let phone_badge = RectF::new(
+                                open_badge.left - 5.0 * s - 50.0 * s,
+                                row.top + 6.0 * s,
+                                open_badge.left - 5.0 * s,
+                                row.bottom - 6.0 * s,
+                            );
+
+                            g.round(phone_badge, 4.0 * s, pal.accent);
+                            g.text("Phone", phone_badge, Font::new(10.0 * s, 600, Align::Center), white);
+
                             g.round(open_badge, 4.0 * s, pal.chrome);
                             g.outline(open_badge, 4.0 * s, 1.0, pal.line);
                             g.text("Open", open_badge, Font::new(10.0 * s, 500, Align::Center), pal.ink);
 
-                            let name_rect = RectF::new(row.left + 8.0 * s, row.top + 2.0 * s, open_badge.left - 8.0 * s, row.top + 17.0 * s);
+                            let name_rect = RectF::new(row.left + 8.0 * s, row.top + 2.0 * s, phone_badge.left - 8.0 * s, row.top + 18.0 * s);
                             g.text(&item.name, name_rect, Font::new(11.0 * s, 600, Align::Leading), pal.ink);
 
-                            let sub_rect = RectF::new(row.left + 8.0 * s, row.top + 17.0 * s, open_badge.left - 8.0 * s, row.bottom - 1.0 * s);
+                            let sub_rect = RectF::new(row.left + 8.0 * s, row.top + 18.0 * s, phone_badge.left - 8.0 * s, row.bottom - 1.0 * s);
                             g.text(&item.mode_label, sub_rect, Font::new(9.5 * s, 400, Align::Leading), muted_col);
                         }
                     });
